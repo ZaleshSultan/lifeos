@@ -25,6 +25,15 @@ export function bridgeMutationBodyError(path: string, payload: unknown) {
 /** Explicit backend resources only: never forward a caller-supplied URL or identity. */
 const resources: Array<{ pattern: RegExp; methods: readonly string[] }> = [
   {
+    pattern: /^ecosystem\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/grant$/i,
+    methods: ["POST", "DELETE"],
+  },
+  {
+    pattern:
+      /^ecosystem\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/summary$/i,
+    methods: ["GET"],
+  },
+  {
     pattern:
       /^(session|home|health|finance|study|academic|sources|today|ai\/status|daily-life\/summary)$/,
     methods: ["GET"],
@@ -105,7 +114,9 @@ export function bridgeQuery(
   path?: string,
 ): string | null {
   if (
-    (path === "study/planner" || path === "study/planner/connection") &&
+    (path === "study/planner" ||
+      path === "study/planner/connection" ||
+      path?.startsWith("ecosystem/")) &&
     search.size > 0
   )
     return null;

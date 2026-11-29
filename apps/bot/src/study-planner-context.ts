@@ -1,3 +1,4 @@
+import { ecosystemWorkItems } from "./ecosystem-plan.js";
 import { DateTime } from "luxon";
 import {
   buildStudyPlan,
@@ -80,6 +81,8 @@ export async function loadStudyPlannerWorkspace(
     store.studyPlanner.assignments(user.userId),
     store.dailyLife?.preferences(user.userId) ??
       Promise.resolve(DEFAULT_DAILY_LIFE_PREFERENCES),
+    store.ecosystemPlannerSnapshots?.(user.userId).then(ecosystemWorkItems) ??
+      Promise.resolve([]),
   ] as const);
   const warnings: string[] = [];
   const snapshot = results[0].status === "fulfilled" ? results[0].value : null;
@@ -99,6 +102,11 @@ export async function loadStudyPlannerWorkspace(
   const workItems: StudyPlannerWorkItem[] = state.items.map((item) => ({
     ...item,
   }));
+  if (results[5].status === "fulfilled") workItems.push(...results[5].value);
+  else
+    warnings.push(
+      "Рекомендации Ecosystem недоступны. Проверь подключение в учебном плане.",
+    );
   const blockUnknownDay = (key: string, title: string, at: string) => {
     const local = DateTime.fromISO(at, { zone: user.timezone }).toISODate();
     commitments.push({
@@ -447,6 +455,8 @@ export async function loadStudyPlannerWorkspace(
   });
   return {
     version: 1 as const,
+    ecosystemPlannerAvailable:
+      !!store.ecosystemPlannerSnapshots && results[5].status === "fulfilled",
     ...plan,
     status: plan.warnings.length ? ("partial" as const) : ("ready" as const),
     briefing: formatStudyPlanBriefing(plan, date),

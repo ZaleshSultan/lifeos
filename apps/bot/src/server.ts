@@ -68,6 +68,7 @@ import {
 } from "./syncthing.js";
 import { pipeline } from "node:stream/promises";
 import { handleWorkoutRoute } from "./workout-routes.js";
+import { ecosystemRoute } from "./ecosystem-routes.js";
 import { handleIdealHumanRoute } from "./ideal-human-routes.js";
 import {
   createConfiguredLifeosAiService,
@@ -2403,6 +2404,7 @@ async function handleRequest(
   ) {
     response.setHeader("Cache-Control", "no-store");
   }
+  if (await ecosystemRoute(request,response,requestUrl,options.store,readJsonBody,writeJson)) return;
   if (await handleWebAuthRoute({
     request, response,
     pathname: requestUrl.pathname,
@@ -3487,6 +3489,7 @@ async function handleRequest(
     if (await handleNutritionRoute({request,response,pathname:requestUrl.pathname,userId:auth.user.userId,service:options.mealVision,readJsonBody,writeJson})) return;
     if (await handleDailyLifeRoute({request,response,url:requestUrl,user:auth.user,store,readJsonBody,writeJson})) return;
 
+    if (await ecosystemRoute(request,response,requestUrl,store,readJsonBody,writeJson,auth.user.userId)) return;
     if (await handleIdealHumanRoute({
       request, response, pathname: requestUrl.pathname,
       userId: auth.user.userId, store, readJsonBody, writeJson,

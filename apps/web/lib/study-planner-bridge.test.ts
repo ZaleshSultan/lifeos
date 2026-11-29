@@ -7,6 +7,25 @@ import {
 import { DEFAULT_STUDY_PLANNER_SETTINGS } from "../../../packages/core/src/study-planner.js";
 
 describe("study planner web boundary", () => {
+  it("only permits authenticated owner actions for one Ecosystem installation", () => {
+    const base = "ecosystem/99bade1d-d864-40a7-9377-aaebb1649d04";
+    expect(bridgeResourceAllowed(base + "/grant", "POST")).toBe(true);
+    expect(bridgeResourceAllowed(base + "/summary", "GET")).toBe(true);
+    expect(bridgeResourceAllowed(base + "/grant", "GET")).toBe(false);
+    expect(bridgeResourceAllowed(base + "/events", "POST")).toBe(false);
+    expect(
+      bridgeQuery(new URLSearchParams("date=2030-01-01"), base + "/grant"),
+    ).toBeNull();
+    expect(
+      bridgeMutationBodyError(base + "/grant", { confirm: true }),
+    ).toBeNull();
+    expect(
+      bridgeMutationBodyError(base + "/grant", {
+        confirm: true,
+        userId: "other",
+      }),
+    ).toBeTruthy();
+  });
   it("allows only the planner methods and explicit credential lifecycle", () => {
     for (const method of ["GET", "PUT"])
       expect(bridgeResourceAllowed("study/planner", method)).toBe(true);
