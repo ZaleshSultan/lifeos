@@ -1,13 +1,25 @@
-import { financeMutationBodyError, financeResources } from "./finance-bridge-policy";
-import { studyCourseMutation, studyMutationBodyError } from "./study-bridge-policy";
+import {
+  financeMutationBodyError,
+  financeResources,
+} from "./finance-bridge-policy";
+import {
+  studyCourseMutation,
+  studyMutationBodyError,
+} from "./study-bridge-policy";
 
 export function bridgeMutationBodyError(path: string, payload: unknown) {
   if (path === "monthly-review") {
-    return payload !== null && typeof payload === "object" && !Array.isArray(payload) && Object.keys(payload).length === 0
+    return payload !== null &&
+      typeof payload === "object" &&
+      !Array.isArray(payload) &&
+      Object.keys(payload).length === 0
       ? null
       : "invalid_monthly_review_request";
   }
-  return studyMutationBodyError(path, payload) ?? financeMutationBodyError(path, payload);
+  return (
+    studyMutationBodyError(path, payload) ??
+    financeMutationBodyError(path, payload)
+  );
 }
 
 /** Explicit backend resources only: never forward a caller-supplied URL or identity. */
@@ -25,11 +37,24 @@ const resources: Array<{ pattern: RegExp; methods: readonly string[] }> = [
   { pattern: /^lms\/(work|connection)$/, methods: ["GET"] },
   ...financeResources,
   { pattern: studyCourseMutation, methods: ["PUT"] },
+  { pattern: /^study\/planner$/, methods: ["GET", "PUT"] },
+  { pattern: /^study\/planner\/connection$/, methods: ["POST", "DELETE"] },
   { pattern: /^study\/concierge$/, methods: ["GET"] },
   { pattern: /^study\/concierge\/preferences$/, methods: ["PUT"] },
-  { pattern: /^study\/concierge\/(import\/(preview|confirm)|schedule\/verify)$/, methods: ["POST"] },
-  { pattern: /^study\/concierge\/events\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/, methods: ["PATCH"] },
-  { pattern: /^study\/concierge\/events\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/(confirm|cancel)$/, methods: ["POST"] },
+  {
+    pattern: /^study\/concierge\/(import\/(preview|confirm)|schedule\/verify)$/,
+    methods: ["POST"],
+  },
+  {
+    pattern:
+      /^study\/concierge\/events\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/,
+    methods: ["PATCH"],
+  },
+  {
+    pattern:
+      /^study\/concierge\/events\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/(confirm|cancel)$/,
+    methods: ["POST"],
+  },
   { pattern: /^daily-life\/preferences$/, methods: ["GET", "PUT"] },
   { pattern: /^ideal-human\/days$/, methods: ["GET", "PUT"] },
   { pattern: /^ideal-human\/reflection\/clear$/, methods: ["POST"] },
@@ -75,7 +100,15 @@ export function bridgeResourceAllowed(path: string, method: string) {
     (rule) => rule.pattern.test(path) && rule.methods.includes(method),
   );
 }
-export function bridgeQuery(search: URLSearchParams, path?: string): string | null {
+export function bridgeQuery(
+  search: URLSearchParams,
+  path?: string,
+): string | null {
+  if (
+    (path === "study/planner" || path === "study/planner/connection") &&
+    search.size > 0
+  )
+    return null;
   if (path === "monthly-review" && search.size > 0) return null;
   const entries = [...search.entries()];
   if (

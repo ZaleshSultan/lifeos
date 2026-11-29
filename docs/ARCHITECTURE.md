@@ -17,10 +17,10 @@ provider. TMA changes require signed confirmation and atomic per-user receipts.
 See [assistant architecture](ASSISTANT_ARCHITECTURE.md) and
 [rollout](ASSISTANT_ROLLOUT.md).
 
-AGATA is a proposed optional external consumer. No deployed compatible service
-or `/api/agata/*` personal-data API was found. Its authenticated capability
-projection and proposed v1 draft contract remain disabled; see
-[AGATA boundary](AGATA_INTEGRATION.md).
+AGATA can read a scoped projection using its own expiring, profile-bound
+credential under `/api/agata/v1/`. The operator provisions the credential
+and deploys the backend separately. The outbound draft/analysis integration
+stays disabled. See [read API](AGATA_READ_API.md) and [earlier phase audit](AGATA_INTEGRATION.md).
 
 LifeOS is a personal operating system monorepo. The center of the system is a Supabase-backed kernel of life entities, with specialized layers for health, fitness, finance, Telegram capture, a Telegram Mini App, a web dashboard, Android Health Connect ingestion, and an Obsidian mirror.
 

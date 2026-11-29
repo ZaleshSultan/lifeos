@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "./types.js";
+import { studyEvidenceIsAggregate } from "../../core/src/study-evidence.js";
 
 type Row<T extends keyof Database["public"]["Tables"]> =
   Database["public"]["Tables"][T]["Row"];
@@ -37,7 +38,7 @@ export interface PlanningSnapshot {
     Pick<
       Row<"assessment_items">,
       "id" | "study_course_id" | "title" | "due_at" | "syllabus_due_at"
-    >
+    > & { externalId?: string | null; isAggregate?: boolean }
   >;
   history: Array<{ createdAt: string; completedAt: string | null }>;
   truncated: boolean;
@@ -138,7 +139,9 @@ export async function loadPlanningSnapshot(
           .limit(1000),
         client
           .from("assessment_items")
-          .select("id,study_course_id,title,due_at,syllabus_due_at")
+          .select(
+            "id,study_course_id,title,due_at,syllabus_due_at,external_id,raw_json",
+          )
           .in("study_course_id", ids)
           .eq("status", "pending")
           .order("due_at", { ascending: true, nullsFirst: false })
@@ -185,7 +188,21 @@ export async function loadPlanningSnapshot(
     projects: projects.data!.slice(0, 100),
     courses: ownedCourses,
     schedules: (schedules.data ?? []).slice(0, 999),
-    assessments: (assessments.data ?? []).slice(0, 500),
+    assessments: (assessments.data ?? [])
+      .slice(0, 500)
+      .map(({ external_id, raw_json, ...item }) => ({
+        ...item,
+        externalId: external_id,
+        isAggregate: studyEvidenceIsAggregate({
+          id: item.id,
+          title: item.title,
+          courseTitle: "",
+          score: null,
+          maxScore: null,
+          updatedAt: "",
+          rawJson: raw_json,
+        }),
+      })),
     history: [...history.values()],
     truncated:
       tasks.data!.length > 200 ||

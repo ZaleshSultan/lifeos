@@ -2,6 +2,9 @@
 import { createBotDependencies } from "../apps/bot/src/dependencies.js";
 import { dailyLifeSummary } from "../apps/bot/src/daily-life-routes.js";
 import { dailyLifeDate, dailyLifeObject } from "@lifeos/core";
+import { formatStudyPlanBriefing } from "@lifeos/core";
+import { DateTime } from "luxon";
+import { loadStudyPlannerWorkspace } from "../apps/bot/src/study-planner-context.js";
 async function main() {
   let raw = "";
   for await (const chunk of process.stdin) {
@@ -42,8 +45,36 @@ async function main() {
     includeFilming,
   });
   const view = v.kind === "morning" ? data.morning : data.evening;
+  const studyLines: string[] = [];
+  if (store.studyPlanner) {
+    try {
+      const plan = await loadStudyPlannerWorkspace(
+        store,
+        user,
+        new Date(),
+        v.kind === "evening" ? 2 : 1,
+      );
+      // Existing delivery consent/leases/quiet-hours still govern this renderer.
+      // Opening Study does not enable notifications for an unconfigured account.
+      if (plan.state.revision > 0) {
+        const planDate =
+          v.kind === "evening"
+            ? DateTime.fromISO(date, { zone: user.timezone })
+                .plus({ days: 1 })
+                .toISODate()!
+            : date;
+        studyLines.push(
+          v.kind === "evening" ? "Подготовка на завтра:" : "Учебный план:",
+          formatStudyPlanBriefing(plan, planDate),
+        );
+      }
+    } catch {
+      studyLines.push("Учебный план сейчас недоступен. Проверь его в LifeOS.");
+    }
+  }
   const lines = [
     `${view.title} · ${date} · ${user.timezone}`,
+    ...studyLines,
     "Факты:",
     ...view.facts.map((s) => "• " + s),
     ...view.warnings.map((s) => "⚠ " + s),

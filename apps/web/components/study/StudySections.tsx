@@ -7,8 +7,10 @@ import { webRequest } from "@/lib/web-client";
 import { studyQueryKey, type StudyWorkspace } from "../../../tma/src/api/study";
 import { StudySchedule } from "../../../tma/src/components/study/StudySchedule";
 import { StudySyllabi } from "../../../tma/src/components/study/StudySyllabi";
+import { StudyPlanner } from "../../../tma/src/components/study/StudyPlanner";
 
 export const StudyScheduleView = StudySchedule;
+export const StudyPlannerView = StudyPlanner;
 
 export function StudySyllabusEditor({
   initial,

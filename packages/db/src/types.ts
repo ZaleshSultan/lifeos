@@ -223,6 +223,14 @@ export interface Database {
           updated_at?: string;
         }
       >;
+      study_planner_states: TableDefinition<
+        { user_id: string; revision: number; state: Json; updated_at: string },
+        { user_id: string; revision: number; state: Json; updated_at?: string }
+      >;
+      study_planner_credentials: TableDefinition<
+        { user_id: string; token_hash: string; scope: string; expires_at: string; revoked_at: string | null; created_at: string },
+        { user_id: string; token_hash: string; scope: string; expires_at: string; revoked_at?: string | null; created_at?: string }
+      >;
       user_settings: TableDefinition<
         {
           user_id: string;

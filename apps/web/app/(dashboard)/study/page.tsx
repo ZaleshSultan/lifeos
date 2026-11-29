@@ -5,6 +5,7 @@ import {
   StudyManualCalculator,
   StudyScheduleView,
   StudySyllabusEditor,
+  StudyPlannerView,
 } from "@/components/study/StudySections";
 import { LmsStatus } from "@/components/LmsStatus";
 import { WorkspaceRefresh } from "@/components/WorkspaceRefresh";
@@ -12,11 +13,13 @@ import { dashboardData, dateTime } from "@/lib/dashboard-data";
 import { lifeosApi } from "@/lib/lifeos-api";
 import type { WebLmsConnection, WebLmsWork } from "@/lib/lms-contracts";
 import type { StudyWorkspace } from "../../../../tma/src/api/study";
+import type { StudyPlannerWorkspace } from "../../../../tma/src/api/study-planner";
 import type { AcademicSnapshot } from "../../../../tma/src/api/study-concierge";
 import { StudyCampusMap } from "../../../../tma/src/components/study/StudyCampusMap";
 import { StudyGrades } from "../../../../tma/src/components/study/StudyGrades";
 
 const sections = [
+  ["planner", "План подготовки"],
   ["grades", "Оценки"],
   ["work", "Задания и LMS"],
   ["schedule", "Расписание"],
@@ -110,11 +113,13 @@ export default async function StudyPage({
         {sections.slice(0, 5).map(sectionLink)}
         <details className="relative" key={tab}>
           <summary className="inline-flex min-h-11 cursor-pointer items-center rounded-xl px-3 text-sm font-semibold text-zinc-300">
-            {tab === "calculator"
-              ? "Калькулятор ▾"
-              : tab === "map"
-                ? "Карта ▾"
-                : "Ещё ▾"}
+            {tab === "syllabi"
+              ? "Силабус ▾"
+              : tab === "calculator"
+                ? "Калькулятор ▾"
+                : tab === "map"
+                  ? "Карта ▾"
+                  : "Ещё ▾"}
           </summary>
           <div className="absolute right-0 z-10 grid min-w-36 rounded-xl border border-white/10 bg-[#151517] p-1">
             {sections.slice(5).map(sectionLink)}
@@ -122,6 +127,15 @@ export default async function StudyPage({
         </details>
       </nav>
       {tab === "map" && <StudyCampusMap />}
+      {tab === "planner" && (
+        <StudyPlannerView
+          initial={
+            (await dashboardData<StudyPlannerWorkspace>(
+              "/api/tma/study/planner",
+            )) ?? undefined
+          }
+        />
+      )}
       {tab === "calculator" && (
         <StudyManualCalculator initial={study} initialCourseId={courseId} />
       )}

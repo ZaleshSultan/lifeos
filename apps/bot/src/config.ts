@@ -3,6 +3,7 @@ import { integerEnv, optionalEnv, type EnvSource } from "@lifeos/core";
 import { readLocalVoiceConfig, type LocalVoiceConfig } from "./telegram/local-voice.js";
 
 export interface BotConfig {
+  agataGrantFile?: string;
   voice?: LocalVoiceConfig;
   nodeEnv: string;
   corsAllowedOrigins: string[];
@@ -100,6 +101,7 @@ export function loadBotConfig(source: EnvSource = process.env): BotConfig {
 
   return {
     voice: readLocalVoiceConfig(source),
+    agataGrantFile: optionalEnv(source, "LIFEOS_AGATA_GRANT_FILE"),
     nodeEnv,
     academicNotificationsEnabled: booleanEnv(source, "LIFEOS_ACADEMIC_NOTIFICATIONS_ENABLED", false),
     corsAllowedOrigins: (optionalEnv(source, "LIFEOS_CORS_ALLOWED_ORIGINS") ?? "").split(",").map(value => value.trim()).filter(Boolean),
