@@ -1,4 +1,5 @@
 import { validateScholarshipConfig } from "../../../packages/core/src/scholarship.js";
+import { parseStudyPlannerMutation } from "../../../packages/core/src/study-planner-state.js";
 import {
   validateStudyCalculatorDefinition,
   validateStudyCalculatorValues,
@@ -58,6 +59,17 @@ export function studyMutationBodyError(
   path: string,
   payload: unknown,
 ): string | null {
+  if (path === "study/planner") {
+    try {
+      parseStudyPlannerMutation(payload);
+      return null;
+    } catch {
+      return "invalid_study_planner_input";
+    }
+  }
+  if (path === "study/planner/connection") {
+    return onlyKeys(payload, []) ? null : "invalid_study_planner_input";
+  }
   const resource = studyCourseMutation.exec(path)?.[1];
   if (!resource) return null;
   if (resource === "scholarship") {

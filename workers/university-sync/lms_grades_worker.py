@@ -62,6 +62,7 @@ from common.lifeos_sync import (  # noqa: E402
 )
 from common.lms_sessions import LmsSessionError, decrypt_lms_session, decrypt_secret  # noqa: E402
 from common.lms_sync_lease import LmsSyncLease, guard_lms_client  # noqa: E402
+from grade_overview import overview_owner, save_overview  # noqa: E402
 from university_scraper import (  # noqa: E402
     MoodleClient,
     Settings as MoodleSettings,
@@ -145,6 +146,57 @@ class PlatformHandler(NamedTuple):
     run: Callable[[SupabaseRestClient, BaseSettings, dict[str, Any]], SyncStats]
 
 
+def moodle_credentials(user_settings, row):
+    if row.get("user_id", user_settings.user_id) != user_settings.user_id:
+        raise LmsSessionError("invalid_session")
+    session_mode = row.get("auth_mode", "password") == "session"
+    return MoodleSettings(
+        base=user_settings, username=str(row.get("username") or ""),
+        password="" if session_mode else decrypt_field(row["encrypted_password"]),
+        ws_token=decrypt_field(row["ws_token_encrypted"]) if not session_mode and row.get("ws_token_encrypted") else None,
+        sso_cookie=decrypt_lms_session(row.get("sso_cookie_encrypted"), user_settings.user_id,
+                                      expires_at=row.get("session_expires_at")) if session_mode else None,
+        poll_seconds=3600, allow_mock=False,
+    )
+
+
+def clear_failed_overview(owner, lease, error):
+    if (lease and owner == overview_owner() and failure_category(error) in {
+            "session_expired", "reauthentication_required", "decryption_failed", "unsupported_auth_flow"}):
+        lease.assert_held()
+        try:
+            save_overview(owner, {})
+        except (OSError, SyncError):
+            log.warning("Moodle overview cache invalidation unavailable.")
+
+
+def refresh_owner_overview(master_db, master):
+    """Operator read of the granted owner's overview. No grades or synchronization settings are written."""
+    owner = overview_owner()
+    if not owner:
+        raise SyncError("No authorized overview owner")
+    with LmsSyncLease(master_db, owner, "aitu_moodle") as lease:
+        if not lease.acquired:
+            raise SyncError("LMS sync already in progress")
+        scope = {"user_id": "eq." + owner, "is_active": "eq.true", "platform_type": "eq.aitu_moodle"}
+        rows = master_db.request("GET", "user_lms_settings", query={**scope, "select": SETTINGS_COLUMNS, "limit": "2"})
+        if len(rows or []) != 1 or rows[0].get("user_id", owner) != owner:
+            lease.assert_held()
+            save_overview(owner, {})
+            raise SyncError("Active overview connection unavailable")
+        client = None
+        try:
+            client = MoodleClient(moodle_credentials(scoped_settings(master, owner), rows[0]))
+            grades = client.course_overview()
+            lease.assert_held()
+            save_overview(owner, grades)
+        except Exception as exc:
+            clear_failed_overview(owner, lease, exc)
+            raise
+        finally:
+            close_moodle_client(client)
+
+
 def _handle_aitu_moodle(
     db: SupabaseRestClient,
     user_settings: BaseSettings,
@@ -157,18 +209,7 @@ def _handle_aitu_moodle(
     run_id = db.start_sync_run(source)
     client = None
     try:
-        session_mode = row.get("auth_mode", "password") == "session"
-        cookie = decrypt_lms_session(row.get("sso_cookie_encrypted"), user_settings.user_id,
-                                    expires_at=row.get("session_expires_at")) if session_mode else None
-        moodle_settings = MoodleSettings(
-            base=user_settings,
-            username=str(row.get("username") or ""),
-            password="" if session_mode else decrypt_field(row["encrypted_password"]),
-            ws_token=decrypt_field(row["ws_token_encrypted"]) if not session_mode and row.get("ws_token_encrypted") else None,
-            sso_cookie=cookie,  # Only this row's verified owner-bound session.
-            poll_seconds=3600,
-            allow_mock=False,
-        )
+        moodle_settings = moodle_credentials(user_settings, row)
         client = MoodleClient(moodle_settings)
         records = client.fetch_grades()
         assignments = client.fetch_assignments()
@@ -176,6 +217,16 @@ def _handle_aitu_moodle(
         lease = row.get("_sync_lease")
         if lease:
             lease.assert_held()
+        if overview_owner() == user_settings.user_id:
+            try:
+                overview = client.course_overview()
+                if lease:
+                    lease.assert_held()
+                save_overview(user_settings.user_id, overview)
+            except Exception as exc:
+                # Optional projection cannot stop the main authorized sync.
+                clear_failed_overview(user_settings.user_id, lease, exc)
+                log.warning("Moodle overview unavailable: %s", failure_category(exc))
         row["_unsupported_features"] = safe_features(client)
         row["_data_read"] = bool(records) or (assignments is not None and getattr(assignments, "verified_pages", 1) > 0) or bool(getattr(records, "complete", True))
     except Exception as exc:
@@ -183,7 +234,6 @@ def _handle_aitu_moodle(
         raise
     finally:
         close_moodle_client(client)
-        cookie = None
     # Persistence needs timezone/source configuration, never authentication.
     moodle_settings = dataclasses.replace(moodle_settings, password="", ws_token=None, sso_cookie=None)
     return sync_moodle_grades(
@@ -294,6 +344,8 @@ def sync_config(master_db: SupabaseRestClient, master_settings: BaseSettings, ro
                 update: dict[str, Any] = {"last_error_category": category}
                 if auth_failure:
                     update["is_token_valid"] = False
+                    if platform == "aitu_moodle":
+                        clear_failed_overview(user_id, lease, exc)
                 if session_mode:
                     update["session_state"] = "session_expired" if category == "session_expired" else "reauthentication_required" if auth_failure else "error"
                     if auth_failure:
@@ -399,10 +451,18 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="LifeOS multi-tenant LMS grade sync")
     parser.add_argument(
         "command",
-        choices=("sync-once", "run-loop"),
+        choices=("sync-once", "run-loop", "refresh-agata-overview"),
         help="sync-once: run one cycle and exit. run-loop: poll continuously.",
     )
     args = parser.parse_args()
+    if args.command == "refresh-agata-overview":
+        try:
+            refresh_owner_overview(master_db, master_settings)
+            log.info("Owner grade overview refreshed.")
+            return 0
+        except Exception as exc:
+            log.error("Owner grade overview unavailable: %s", failure_category(exc))
+            return 1
 
     if args.command == "sync-once":
         try:

@@ -1,5 +1,8 @@
 import { handleCreatorRoute } from "./creator-routes.js";
 import { handleAgataRoute } from "./agata-routes.js";
+import { handleAgataRead } from "./agata-read.js";
+import type { CourseReportReader } from "./agata-course-reports.js";
+import { handleStudyPlannerRoute, handleStudyPlannerReadRoute } from "./study-planner-routes.js";
 import { createMealVisionService, handleNutritionRoute, type MealVisionService } from "./nutrition-routes.js";
 import { governedOpenRouterFetch, type AiGovernor } from "./ai-governor.js";
 import { handleAiModelRouterRoute } from "./ai-model-router-routes.js";
@@ -123,6 +126,7 @@ interface TmaSessionStatus {
 }
 
 export interface BotServerOptions {
+  readCourseReports?: CourseReportReader;
   voice?: LocalVoiceService;
   captures?: CaptureService;
   capture?: CaptureTelegramPort;
@@ -138,6 +142,7 @@ export interface BotServerOptions {
     Pick<
       BotConfig,
       | "nodeEnv"
+      | "agataGrantFile"
       | "voice"
       | "corsAllowedOrigins"
       | "telegramWebhookPath"
@@ -190,6 +195,8 @@ interface HealthResponse {
 }
 
 interface ResolvedBotServerOptions {
+  readCourseReports?: CourseReportReader;
+  agataGrantFile?: string;
   voice: LocalVoiceService;
   academicNotificationsEnabled: boolean;
   captures?: CaptureService;
@@ -2282,6 +2289,8 @@ async function handleRequest(
 
   if (handleApiCors(request, response, requestUrl.pathname, options.corsAllowedOrigins)) return;
 
+  if (await handleAgataRead(request, response, requestUrl, options.store, options.agataGrantFile, writeJson, options.readCourseReports, readJsonBody)) return;
+
   if (await handleTmaStaticRequest(request, response, requestUrl, options)) {
     return;
   }
@@ -2403,6 +2412,8 @@ async function handleRequest(
     writeJson,
   })) return;
 
+  if (await handleStudyPlannerReadRoute({request,response,url:requestUrl,store:options.store,writeJson})) return;
+
   if (requestUrl.pathname === "/api/tma/session") {
     if (request.method !== "GET") {
       writeJson(response, 404, {
@@ -2521,6 +2532,7 @@ async function handleRequest(
     }
 
     if (await handleCaptureRoute({request,response,url:requestUrl,user:auth.user,captures:options.captures,readJsonBody,writeJson})) return;
+    if (await handleStudyPlannerRoute({request,response,url:requestUrl,user:auth.user,store,readJsonBody,writeJson})) return;
     if (await handleAcademicConciergeRoute({request,response,url:requestUrl,user:auth.user,academic:store.academicConcierge,deliveryEnabled:options.academicNotificationsEnabled,readJsonBody,writeJson})) return;
     if (await handleAiModelRouterRoute({request,response,url:requestUrl,userId:auth.user.userId,router:options.aiRouter,readJsonBody,writeJson})) return;
 
@@ -3715,6 +3727,8 @@ export function createBotServer(options: BotServerOptions = {}): Server {
   const capture = options.capture ?? (captures?.capabilities().enabled && options.store
     ? createCaptureTelegramPort(captures, options.store) : undefined);
   const resolvedOptions: ResolvedBotServerOptions = {
+    readCourseReports: options.readCourseReports,
+    agataGrantFile: options.config?.agataGrantFile,
     voice: options.voice ?? new LocalVoiceService(options.config?.voice ?? readLocalVoiceConfig({})),
     academicNotificationsEnabled: options.config?.academicNotificationsEnabled ?? false,
     captures,

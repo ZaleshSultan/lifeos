@@ -12,6 +12,7 @@ import { StudyCalculator } from "../components/study/StudyCalculator";
 import { StudyCampusMap } from "../components/study/StudyCampusMap";
 import { StudyGrades } from "../components/study/StudyGrades";
 import { StudySchedule } from "../components/study/StudySchedule";
+import { StudyPlanner } from "../components/study/StudyPlanner";
 import { StudySyllabi } from "../components/study/StudySyllabi";
 import { StudyLmsOverview } from "../components/study/StudyLmsOverview";
 import { AcademicConciergeScreen } from "../components/study/AcademicConciergeScreen";
@@ -36,6 +37,7 @@ import {
 } from "../../../../packages/core/src/study-syllabi.js";
 
 const tabs = [
+  { id: "planner", label: "План подготовки" },
   { id: "schedule", label: "Расписание" },
   { id: "work", label: "Задания и LMS" },
   { id: "concierge", label: "Экзамены" },
@@ -278,6 +280,14 @@ export function StudyScreen({
         </div>
       )}
       <div id="study-panel">
+        {tab === "planner" ? (
+          <StudyPlanner
+            onDirtyChange={(value) => {
+              setAcademicDirty(value);
+              onDirtyChange?.(value);
+            }}
+          />
+        ) : null}
         {tab === "schedule" ? (
           <StudySchedule courses={data.courses} timezone={data.timezone} />
         ) : null}

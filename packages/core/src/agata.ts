@@ -1,12 +1,12 @@
-/** Proposed v1 draft contract only. There is no configured AGATA transport. */
+/** Read API capability; a running owner's AGATA transport still needs explicit setup. */
 export interface AgataCapabilities {
   version: 1;
   enabled: false;
   connected: false;
   state: "verified_service_required";
-  personalDataApi: "not_implemented";
+  personalDataApi: "separate_scoped_read_api";
   outboundAnalysis: "disabled";
-  operations: readonly [];
+  operations: readonly ["read_study_plan"];
   proposedDraftOperations: readonly ["summarize_verified_facts"];
   writesAllowed: false;
   credentialsShared: false;
@@ -18,9 +18,9 @@ export function agataCapabilities(): AgataCapabilities {
     enabled: false,
     connected: false,
     state: "verified_service_required",
-    personalDataApi: "not_implemented",
+    personalDataApi: "separate_scoped_read_api",
     outboundAnalysis: "disabled",
-    operations: [],
+    operations: ["read_study_plan"],
     proposedDraftOperations: ["summarize_verified_facts"],
     writesAllowed: false,
     credentialsShared: false,

@@ -22,13 +22,13 @@ const response = {
 };
 
 describe("AGATA proposed draft-only v1 contract", () => {
-  it("advertises no operational data/inference/write integration", () => {
+  it("advertises the scoped read API without claiming a connected runtime or write access", () => {
     expect(agataCapabilities()).toMatchObject({
       version: 1,
       enabled: false,
       connected: false,
-      operations: [],
-      personalDataApi: "not_implemented",
+      operations: ["read_study_plan"],
+      personalDataApi: "separate_scoped_read_api",
       outboundAnalysis: "disabled",
       writesAllowed: false,
       credentialsShared: false,

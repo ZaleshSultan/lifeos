@@ -36,3 +36,5 @@ export * from "./ai-provider-quota.js";
 export * from "./academic-concierge.js";
 export * from "./voice-command.js";
 export * from "./personal-workout.js";
+export * from "./study-planner.js";
+export * from "./study-planner-state.js";
