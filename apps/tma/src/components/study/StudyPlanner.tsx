@@ -1,3 +1,4 @@
+import { EcosystemLink } from "./EcosystemLink";
 import { useContext, useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { BookOpen, CalendarDays, Check, RefreshCw } from "lucide-react";
@@ -1326,6 +1327,7 @@ function PlannerEditor({
       </details>
       <Notifications />
       <AgataConnection />
+      <EcosystemLink />
     </div>
   );
 }

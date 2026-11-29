@@ -1531,6 +1531,8 @@ export interface LifeOSStore extends LmsSessionStore, WebSessionStore, HealthCre
     userId: string;
     workoutId?: string;
   }): Promise<CurrentWorkoutSummary | null>;
+  ecosystemPlannerSnapshots?(owner: string): Promise<Json>;
+  ecosystemBridge?(op:string, installation:string, owner:string, hash:string, event:unknown): Promise<Json>;
   getIdealHumanDays?(userId: string): Promise<IdealHumanDay[]>;
   saveIdealHumanDay?(userId: string, day: IdealHumanDay, expectedRevision: number): Promise<IdealHumanDay>;
   clearIdealHumanReflection?(userId: string, date: string, expectedRevision: number): Promise<IdealHumanDay>;
@@ -4807,6 +4809,20 @@ export class SupabaseLifeOSStore implements LifeOSStore {
     return this.buildWorkoutSummary(data);
   }
 
+
+  async ecosystemPlannerSnapshots(owner: string): Promise<Json> {
+    const {data, error} = await this.client.rpc("ecosystem_plan_inputs_v1", {p_owner: owner});
+    if (error) throw new Error("Learning planner storage unavailable");
+    return data;
+  }
+
+  async ecosystemBridge(op:string, installation:string, owner:string, hash:string, event:unknown): Promise<Json> {
+    const {data,error}=await this.client.rpc("ecosystem_bridge_v1",{
+      p_op:op,p_install:installation,p_owner:owner,p_hash:hash,p_event:event as Json,
+    });
+    if(error) throw new Error("Learning bridge storage unavailable");
+    return data;
+  }
 
   async getIdealHumanDays(userId: string): Promise<IdealHumanDay[]> {
     return idealHumanStore(this.client).getDays(userId);

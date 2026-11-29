@@ -18,6 +18,7 @@ import time
 import uuid
 
 from backup_crypto import decrypt, encrypt, key_bytes
+from ecosystem_backup import MIGRATION, archive_evidence
 from ops_common import (Management, OpsError, atomic_json, command, env_file,
                         load_config, lock, private_dir, read_json, sha256,
                         utcnow, utcstamp)
@@ -51,7 +52,9 @@ def source_preflight(config: dict, management: Management) -> dict:
     telegram = config.get("canonical_telegram_user_id")
     if not isinstance(telegram, int) or telegram <= 0:
         raise OpsError("canonical_telegram_config_invalid")
-    query = """select jsonb_build_object(
+    query = f"""select jsonb_build_object(
+      'ecosystem_schema',to_regnamespace('ecosystem_private') is not null,
+      'ecosystem_migration',exists(select from supabase_migrations.schema_migrations where version='{MIGRATION}'),
       'auth_users',(select count(*) from auth.users),
       'profiles',(select count(*) from public.profiles),
       'academic_records',(select count(*) from public.academic_records),
@@ -63,6 +66,8 @@ def source_preflight(config: dict, management: Management) -> dict:
       'canonical_mapping',(select count(*) from public.profiles where user_id='%s'::uuid and telegram_user_id=%d and status='active')) result
     """ % (identity, telegram)
     facts = management.query(query)[0]["result"]
+    if facts["ecosystem_migration"] and not facts["ecosystem_schema"]:
+        raise OpsError("ecosystem_migrated_schema_missing")
     if facts.get("canonical_mapping") != 1 or facts.get("profile_orphans") != 0:
         raise OpsError("canonical_identity_or_integrity_changed")
     for name, minimum in config["minimum_rows"].items():
@@ -129,7 +134,7 @@ class PostgresClient:
         environment = {"PGHOST": host, "PGPORT": port, "PGDATABASE": "postgres", "PGUSER": username,
                        "PGPASSFILE": "/run/pgpass", "PGSSLMODE": "verify-full",
                        "PGSSLROOTCERT": "/run/database-ca.crt", "PGCONNECT_TIMEOUT": "10",
-                       "PGAPPNAME": "lifeos-backup-v1",
+                       "PGAPPNAME": "lifeos-backup-v1", "PGTZ": "UTC",
                        "PGOPTIONS": "-c default_transaction_read_only=on -c statement_timeout=120000"}
         try:
             # A newly provisioned login can take a few seconds to reach the
@@ -170,13 +175,16 @@ class PostgresClient:
             # The shared provider role is not blindly deleted: its password expires
             # in <=600s. Deleting it could revoke another operator's later login.
 
-    def inspect_archive(self, archive: Path) -> tuple[dict, dict]:
-        self.run("pg_restore", ["--list", "/run/archive"], mounts=[(archive, "/run/archive")])
+    def inspect_archive(self, archive: Path) -> tuple[dict, dict, dict]:
+        listing = self.run("pg_restore", ["--list", "/run/archive"], mounts=[(archive, "/run/archive")]).decode()
         args = ["--data-only", "--no-owner", "--no-acl", "--file=-"]
-        for table in sorted(DATA_TABLES):
+        for table in sorted(DATA_TABLES | {"ecosystem_private.links", "ecosystem_private.events",
+                                           "supabase_migrations.schema_migrations"}):
             args += ["--table=" + table.split(".")[1]]
         raw = self.run("pg_restore", args + ["/run/archive"], mounts=[(archive, "/run/archive")])
-        return archive_counts(raw.decode(), owner(self.config), self.config["canonical_telegram_user_id"])
+        sql = raw.decode()
+        counts, canonical = archive_counts(sql, owner(self.config), self.config["canonical_telegram_user_id"])
+        return counts, canonical, archive_evidence(listing, sql)
 
 
 def archive_counts(sql: str, canonical_user_id: str, telegram_user_id: int) -> tuple[dict, dict]:
@@ -237,9 +245,12 @@ def verify_backup(config: dict, manifest_path: Path) -> dict:
         result = decrypt(archive, plain, key_bytes(Path(config["key_file"])), expected_project=config["project_ref"])
         if result["plaintext_sha256"] != manifest.get("plaintext_sha256"):
             raise OpsError("backup_plaintext_checksum_failed")
-        counts, canonical = PostgresClient(config).inspect_archive(plain)
+        counts, canonical, ecosystem = PostgresClient(config).inspect_archive(plain)
         assert_archive_data(config, counts, canonical)
-        return {"verified_at_utc": utcstamp(), "cipher_sha256": manifest["cipher_sha256"],
+        if "ecosystem" in manifest and manifest["ecosystem"] != ecosystem:
+            raise OpsError("ecosystem_manifest_does_not_match_archive")
+        return {"ecosystem": ecosystem, "verified_at_utc": utcstamp(), "cipher_sha256": manifest["cipher_sha256"],
+                "created_at_utc": result["metadata"].get("created_at_utc"),
                 "counts": counts, "canonical_owner_verified": True}
 
 
@@ -305,15 +316,17 @@ def run_backup(config: dict) -> dict:
                 plain = Path(temporary) / "database.dump"
                 plain.write_bytes(PostgresClient(config).dump(management, Path(temporary)))
                 plain.chmod(0o600)
-                counts, canonical = PostgresClient(config).inspect_archive(plain)
+                counts, canonical, ecosystem = PostgresClient(config).inspect_archive(plain)
                 assert_archive_data(config, counts, canonical)
+                if ecosystem["installed"] != facts["ecosystem_schema"]:
+                    raise OpsError("ecosystem_live_schema_does_not_match_archive")
                 created = utcstamp()
                 encrypted = encrypt(plain, target, key_bytes(Path(config["key_file"])),
                                     {"format": 1, "kind": "postgres-custom", "project_ref": config["project_ref"],
                                      "created_at_utc": created, "managed_by": MANAGED_BY})
                 manifest = {"managed_by": MANAGED_BY, "format": 1, "filename": target.name,
                             "created_at_utc": created, "project_ref": config["project_ref"],
-                            "cipher_sha256": sha256(target), **encrypted, "counts": counts,
+                            "cipher_sha256": sha256(target), **encrypted, "counts": counts, "ecosystem": ecosystem,
                             "canonical_owner_verified": True, "migration_count": facts["migration_count"],
                             "verified": True, "offsite": {"configured": False, "verified": False}}
                 atomic_json(manifest_path, manifest)
@@ -356,37 +369,51 @@ def run_backup(config: dict) -> dict:
             raise OpsError(code) from None
 
 
-def predeploy(config: dict) -> dict:
+def predeploy(config: dict, manifest_path: Path | None = None) -> dict:
     success = read_json(Path(config["state_dir"]) / "last-success.json", {})
-    if not success.get("verified"):
-        raise OpsError("no_verified_backup")
+    exact = manifest_path is not None
+    if not exact:
+        if not success.get("verified"):
+            raise OpsError("no_verified_backup")
+        manifest_path = Path(success["manifest"])
+    verified = verify_backup(config, manifest_path)
+    manifest = read_json(manifest_path)
     try:
-        age = (utcnow() - dt.datetime.fromisoformat(success["completed_at_utc"])).total_seconds()
-    except (ValueError, KeyError):
+        timestamp = verified["created_at_utc"] if exact else success["completed_at_utc"]
+        age = (utcnow() - dt.datetime.fromisoformat(timestamp)).total_seconds()
+    except (ValueError, KeyError, TypeError):
         raise OpsError("backup_timestamp_invalid") from None
     if not 0 <= age <= config.get("predeploy_max_age_hours", 24) * 3600:
         raise OpsError("predeploy_backup_stale")
-    manifest_path = Path(success["manifest"])
-    verify_backup(config, manifest_path)
-    manifest = read_json(manifest_path)
     # A valid old archive and its matching drill do not cover a migration
     # applied since that archive was taken. Recheck the live identity/data
     # floors and require the schema actually in production to be protected.
     current = source_preflight(config, Management(config))
-    if current.get("migration_count") != manifest.get("migration_count"):
+    if (current.get("migration_count") != manifest.get("migration_count") or
+            current["ecosystem_schema"] != verified["ecosystem"]["installed"]):
         raise OpsError("predeploy_current_schema_backup_required")
     drill = read_json(Path(config["state_dir"]) / "last-restore-success.json", {})
     if not drill.get("success") or drill.get("migration_count") != manifest.get("migration_count"):
         raise OpsError("predeploy_matching_schema_restore_required")
+    if exact and (not verified.get("cipher_sha256") or
+            drill.get("source_backup_sha256") != verified["cipher_sha256"] or
+            manifest.get("cipher_sha256") != verified["cipher_sha256"]):
+        raise OpsError("predeploy_exact_manifest_restore_required")
+    if current["ecosystem_schema"] and not drill.get("ecosystem_privileges_verified"):
+        raise OpsError("predeploy_ecosystem_restore_required")
     try:
         drill_age = (utcnow() - dt.datetime.fromisoformat(drill["finished_at_utc"])).total_seconds()
     except (KeyError, ValueError):
         raise OpsError("restore_timestamp_invalid") from None
     if not 0 <= drill_age <= 8 * 86400:
         raise OpsError("predeploy_restore_drill_stale")
-    if config.get("require_offsite_for_deploy") and not success.get("offsite", {}).get("verified"):
+    if config.get("require_offsite_for_deploy") and (not success.get("offsite", {}).get("verified") or
+            (exact and success.get("cipher_sha256") != verified["cipher_sha256"])):
         raise OpsError("predeploy_offsite_backup_unavailable")
-    return {"status": "ok", "backup_age_seconds": round(age), "verified": True}
+    result = {"status": "ok", "backup_age_seconds": round(age), "verified": True}
+    if exact:
+        result["source_backup_sha256"] = verified["cipher_sha256"]
+    return result
 
 
 def main():
@@ -401,7 +428,7 @@ def main():
         if args.action == "backup":
             result = run_backup(config)
         elif args.action == "predeploy":
-            result = predeploy(config)
+            result = predeploy(config, args.manifest)
         elif args.action == "verify":
             if not args.manifest:
                 raise OpsError("manifest_required")

@@ -2103,6 +2103,11 @@ export interface Database {
       undo_hydration: {Args:{p_user_id:string;p_entry_id:string};Returns:Json};
       save_daily_life_preferences: {Args:{p_user_id:string;p_preferences:Json;p_expected_revision:number};Returns:Json};
       manage_lifeos_task: {Args:{p_user_id:string;p_task_id:string|null;p_request_id:string|null;p_patch:Json;p_expected_updated_at:string|null};Returns:Json};
+      ecosystem_plan_inputs_v1: { Args: {p_owner: string}; Returns: Json };
+      ecosystem_bridge_v1: {
+        Args: {p_op:string; p_install:string; p_owner:string; p_hash:string; p_event:Json};
+        Returns: Json;
+      };
       save_ideal_human_day: {
         Args: {
           p_user_id: string;

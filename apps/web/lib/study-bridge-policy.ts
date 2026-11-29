@@ -59,6 +59,10 @@ export function studyMutationBodyError(
   path: string,
   payload: unknown,
 ): string | null {
+  if (path.startsWith("ecosystem/") && path.endsWith("/grant"))
+    return onlyKeys(payload, ["confirm"]) && payload.confirm === true
+      ? null
+      : "confirmation_required";
   if (path === "study/planner") {
     try {
       parseStudyPlannerMutation(payload);

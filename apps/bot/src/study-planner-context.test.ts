@@ -89,6 +89,101 @@ function fixture() {
   return { store, state, snapshot, academic, courses, assignmentItems, save };
 }
 describe("study planner input assembly", () => {
+  it("schedules the linked lesson and due review around fixed time without crediting progress", async () => {
+    const f = fixture();
+    f.state.commitments.push({
+      id: "pinned",
+      kind: "gym",
+      title: "Gym",
+      startsAt: now.toISOString(),
+      endsAt: "2026-11-30T06:00:00Z",
+    });
+    f.assignmentItems.push({
+      id: "soon",
+      title: "Deadline",
+      submitted: false,
+      uncertain: false,
+      courseTitle: null,
+      sourceRef: null,
+      dueAt: "2026-11-30T08:30:00Z",
+    });
+    const read = vi.fn(async () => [
+      {
+        receiver: "a2ef5fb6-b609-47cb-a9d7-66fed920203d",
+        payload: {
+          revision: 2,
+          courseId: "neuro",
+          nextLesson: { lessonId: "n1", title: "Neuron", plannedMinutes: 20 },
+          dueCards: 3,
+        },
+      },
+    ]);
+    f.store.ecosystemPlannerSnapshots = read;
+    const first = await loadStudyPlannerWorkspace(f.store, user, now);
+    expect(read).toHaveBeenCalledWith(user.userId);
+    expect(first.ecosystemPlannerAvailable).toBe(true);
+    const work = first.workItems.filter((item) => item.source === "ecosystem");
+    expect(
+      work.map((item) => [
+        item.estimatedMinutes,
+        item.completedMinutes,
+        item.status,
+      ]),
+    ).toEqual([
+      [20, 0, "open"],
+      [6, 0, "open"],
+    ]);
+    const blocks = first.days.flatMap((day) => day.blocks);
+    const recommendations = blocks.filter((b) =>
+      b.workItemId.startsWith("task:ecosystem:"),
+    );
+    expect(recommendations).toHaveLength(2);
+    expect(
+      recommendations.every(
+        (b) => Date.parse(b.startsAt) >= Date.parse("2026-11-30T06:00:00Z"),
+      ),
+    ).toBe(true);
+    expect(
+      Date.parse(blocks.find((b) => b.title === "Deadline")!.endsAt),
+    ).toBeLessThanOrEqual(Date.parse(recommendations[0].startsAt));
+    expect((await loadStudyPlannerWorkspace(f.store, user, now)).days).toEqual(
+      first.days,
+    );
+    const review = work.find((x) => x.id.includes(":review:"))!;
+    f.state.progress[review.id] = {
+      fingerprint: studyWorkFingerprint(review),
+      done: true,
+      completedMinutes: 0,
+    };
+    f.store.ecosystemPlannerSnapshots = async () =>
+      (await read()).map((row) => ({
+        ...row,
+        payload: { ...row.payload, revision: 3, nextLesson: null },
+      }));
+    const sameReview = await loadStudyPlannerWorkspace(f.store, user, now);
+    expect(sameReview.workItems.find((x) => x.id === review.id)?.status).toBe(
+      "done",
+    );
+    expect(
+      sameReview.days
+        .flatMap((day) => day.blocks)
+        .some((b) => b.workItemId === review.id),
+    ).toBe(false);
+    expect(f.save).not.toHaveBeenCalled();
+    f.store.ecosystemPlannerSnapshots = async () => [];
+    expect(
+      (await loadStudyPlannerWorkspace(f.store, user, now)).workItems.some(
+        (x) => x.source === "ecosystem",
+      ),
+    ).toBe(false);
+    f.store.ecosystemPlannerSnapshots = async () => {
+      throw new Error("fixture unavailable");
+    };
+    expect(
+      (await loadStudyPlannerWorkspace(f.store, user, now))
+        .ecosystemPlannerAvailable,
+    ).toBe(false);
+  });
   it("does not resurrect submitted work through grade-report assessments or invent register preparation", async () => {
     const f = fixture();
     f.assignmentItems.push({
