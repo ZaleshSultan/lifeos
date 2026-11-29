@@ -10,6 +10,7 @@ import time
 import uuid
 
 from backup_crypto import decrypt, key_bytes
+from ecosystem_backup import PRIVILEGES_SQL, archive_evidence
 from ops_common import OpsError, atomic_json, command, lock, private_dir, read_json, sha256, utcstamp
 
 
@@ -47,7 +48,7 @@ def restore_drill(config: dict, manifest_path: Path | None = None, *, verificati
         if not success.get("verified"):
             raise OpsError("no_verified_backup")
         manifest_path = Path(success["manifest"])
-    verify_backup(config, manifest_path)
+    verified = verify_backup(config, manifest_path)
     manifest = read_json(manifest_path)
     identity = uuid.uuid4().hex
     container = "lifeos-restore-v1-" + identity
@@ -112,10 +113,19 @@ def restore_drill(config: dict, manifest_path: Path | None = None, *, verificati
                 command(["docker", "exec", container, "pg_restore", "-h", "127.0.0.1", "-U", "supabase_admin",
                          "-d", database, "--exit-on-error", "/backup.dump"], timeout=180)
                 result["schema_and_data_restored"] = True
-                raw = command(["docker", "exec", container, "pg_dump", "-h", "127.0.0.1", "-U", "supabase_admin",
+                raw = command(["docker", "exec", "-e", "PGTZ=UTC", container, "pg_dump", "-h", "127.0.0.1", "-U", "supabase_admin",
                                "-d", database, "--data-only", "--no-owner", "--no-acl"], timeout=120)
                 from lifeos_backup import archive_counts, owner
-                counts, canonical = archive_counts(raw.decode(), owner(config), config["canonical_telegram_user_id"])
+                sql = raw.decode()
+                counts, canonical = archive_counts(sql, owner(config), config["canonical_telegram_user_id"])
+                ecosystem = archive_evidence(listing, sql)
+                if ecosystem != verified["ecosystem"]:
+                    raise OpsError("restore_ecosystem_content_mismatch")
+                if ecosystem["installed"]:
+                    if psql(PRIVILEGES_SQL).strip() != b"t":
+                        raise OpsError("restore_ecosystem_privileges_invalid")
+                    result["ecosystem_privileges_verified"] = True
+                result["ecosystem"] = ecosystem
                 assert_archive_data(config, counts, canonical)
                 if counts != manifest["counts"]:
                     raise OpsError("restore_archive_row_counts_differ")

@@ -160,6 +160,12 @@ copy. No production data restore was performed. Private evidence is in
 `~/.local/state/lifeos-ops/last-restore-success.json`; consult the release report
 for the final archive hash and timestamp.
 
+### Ecosystem event receipts and grants
+
+Before the Ecosystem migration the verifier records `ecosystem.installed=false`. Once installed, the archive must contain the private schema, both table definitions, both COPY data sections and both public integration functions. An installed, empty journal records zero links and events. A missing relation or a migration ledger entry without its schema fails validation.
+
+Before migration, run `verify --manifest PATH`, `restore-drill --manifest PATH` and `predeploy --manifest PATH` against the fresh pre-migration backup. Repeat all three commands with the fresh post-migration manifest. The last command compares the verified ciphertext digest with the drill receipt and checks the age from the authenticated archive header. The drill compares a single aggregate fingerprint of all grant and receipt fields, including revoked grants and the original event IDs. It also verifies restored row security and the read/write and function privileges for browser and service roles. Counts and the aggregate fingerprint are safe to inspect in the private manifest. Do not print table rows, event bodies or key hashes. Existing backup data floors, RAMfs, TLS, encryption and retention continue to apply. The source dump runs with the established read-only role and fails if PostgreSQL cannot read the full protected tables.
+
 ## Monitoring and incident alerts
 
 The monitor checks local/public backend health, TMA assets, web entry delivery,

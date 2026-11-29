@@ -311,12 +311,12 @@ class BackupFailureTests(unittest.TestCase):
                       "key_file": str(key), "project_ref": PROJECT, "offsite_remote": "existing:Backups-v1",
                       "minimum_rows": {"auth_users": 1, "profiles": 1, "workouts": 1},
                       "retention_enabled": True}
-            with patch("lifeos_backup.Management"), patch("lifeos_backup.source_preflight", return_value={"migration_count": 48}), \
+            with patch("lifeos_backup.Management"), patch("lifeos_backup.source_preflight", return_value={"migration_count": 48, "ecosystem_schema": False}), \
                     patch("lifeos_backup.ram_directory", return_value=root), patch("lifeos_backup.PostgresClient") as client, \
                     patch("lifeos_backup.offsite_copy", side_effect=OpsError("offsite_storage_quota_exceeded")), \
                     patch("lifeos_backup.retention_candidates") as prune:
                 client.return_value.dump.return_value = b"PGDMPsynthetic private backup"
-                client.return_value.inspect_archive.return_value = counts, canonical
+                client.return_value.inspect_archive.return_value = counts, canonical, {"installed": False}
                 result = run_backup(config)
             self.assertEqual(result["status"], "partial")
             self.assertTrue(result["verified"])
@@ -335,8 +335,8 @@ class BackupFailureTests(unittest.TestCase):
             now = dt.datetime.now(dt.timezone.utc).isoformat()
             atomic_json(root / "last-success.json", {"verified": True, "completed_at_utc": now, "manifest": str(manifest)})
             config = {"state_dir": str(root)}
-            with patch("lifeos_backup.verify_backup"), patch("lifeos_backup.Management"), \
-                    patch("lifeos_backup.source_preflight", return_value={"migration_count": 48}) as current:
+            with patch("lifeos_backup.verify_backup", return_value={"ecosystem": {"installed": False}}), patch("lifeos_backup.Management"), \
+                    patch("lifeos_backup.source_preflight", return_value={"migration_count": 48, "ecosystem_schema": False}) as current:
                 with self.assertRaisesRegex(OpsError, "matching_schema_restore"):
                     predeploy(config)
                 atomic_json(root / "last-restore-success.json", {"success": True, "migration_count": 47, "finished_at_utc": now})
