@@ -6,6 +6,7 @@ import json
 import re
 import urllib.error
 import urllib.request
+import uuid
 from typing import Any
 
 
@@ -54,21 +55,79 @@ class TelegramApiClient:
 
     def send_photo(self, chat_id: str, photo_url: str, caption: str) -> int:
         # Only reviewed public campus PNGs; never a user-controlled image URL.
-        if not isinstance(photo_url, str) or re.fullmatch(
-            r"https://lifeos\.zalewko\.me/tma/campus-maps/028869ba9f6b03627d7bef64511491101adf2ace/C1\.[123]\.[123][0-9]{2}[KLP]?\.png",
-            photo_url,
-        ) is None or not isinstance(caption, str) or len(caption.encode("utf-16-le")) > 2048:
-            raise WorkerError("academic_photo_invalid")
+        self._validate_photo(photo_url, caption)
         return self._send_payload(
             self.api_url.rsplit("/", 1)[0] + "/sendPhoto",
             {"chat_id": chat_id, "photo": photo_url, "caption": caption},
         )
 
-    def _send_payload(self, api_url: str, payload: dict[str, Any]) -> int:
+    @staticmethod
+    def _validate_photo(photo_url: str, caption: str) -> None:
+        if not isinstance(photo_url, str) or re.fullmatch(
+            r"https://lifeos\.zalewko\.me/tma/campus-maps/028869ba9f6b03627d7bef64511491101adf2ace/C1\.[123]\.[123][0-9]{2}[KLP]?\.png",
+            photo_url,
+        ) is None or not isinstance(caption, str) or len(caption.encode("utf-16-le")) > 2048:
+            raise WorkerError("academic_photo_invalid")
+
+    def send_media_group(self, chat_id: str, photo_urls: list[str], caption: str) -> int:
+        """One album request shares one durable delivery attempt and receipt."""
+        if not isinstance(photo_urls, list) or not 2 <= len(photo_urls) <= 10:
+            raise WorkerError("academic_media_invalid")
+        for url in photo_urls:
+            self._validate_photo(url, caption)
+        media = [{"type": "photo", "media": url} for url in photo_urls]
+        media[0]["caption"] = caption
+        return self._send_payload(
+            self.api_url.rsplit("/", 1)[0] + "/sendMediaGroup",
+            {"chat_id": chat_id, "media": media},
+            media_count=len(media),
+        )
+
+    def send_photo_upload(self, chat_id: str, asset: dict, caption: str) -> int:
+        body, content_type = self._multipart_photo({"chat_id": str(chat_id), "caption": caption}, [("photo", asset)])
+        return self._send_payload(self.api_url.rsplit("/", 1)[0] + "/sendPhoto", {}, raw_body=body, content_type=content_type)
+
+    def send_media_group_upload(self, chat_id: str, assets: list[dict], caption: str) -> int:
+        if not isinstance(assets, list) or not 2 <= len(assets) <= 10:
+            raise WorkerError("academic_media_invalid")
+        media = [{"type": "photo", "media": f"attach://room{index}"} for index in range(len(assets))]
+        media[0]["caption"] = caption
+        body, content_type = self._multipart_photo({"chat_id": str(chat_id), "media": json.dumps(media)}, [(f"room{index}", asset) for index, asset in enumerate(assets)], caption=caption)
+        return self._send_payload(self.api_url.rsplit("/", 1)[0] + "/sendMediaGroup", {}, media_count=len(assets), raw_body=body, content_type=content_type)
+
+    @staticmethod
+    def _multipart_photo(fields: dict[str, str], files: list[tuple[str, dict]], *, caption: str | None = None) -> tuple[bytes, str]:
+        caption = fields.get("caption") if caption is None else caption
+        if not isinstance(caption, str) or len(caption.encode("utf-16-le")) > 2048 or not 1 <= len(files) <= 10:
+            raise WorkerError("academic_photo_invalid")
+        for name, asset in files:
+            if (re.fullmatch(r"[a-z0-9]+", name) is None or not isinstance(asset, dict)
+                    or not isinstance(asset.get("filename"), str)
+                    or re.fullmatch(r"C1\.[123]\.[123][0-9]{2}[KLP]?\.png", asset["filename"]) is None
+                    or not isinstance(asset.get("bytes"), bytes)
+                    or not 8 <= len(asset["bytes"]) <= 2 * 1024 * 1024
+                    or not asset["bytes"].startswith(b"\x89PNG\r\n\x1a\n")):
+                raise WorkerError("academic_photo_invalid")
+        if sum(len(asset["bytes"]) for _, asset in files) > 20 * 1024 * 1024:
+            raise WorkerError("academic_media_invalid")
+        boundary = "lifeos" + uuid.uuid4().hex
+        parts = []
+        for name, value in fields.items():
+            parts.append((f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n').encode())
+        for name, asset in files:
+            parts.append((f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{asset["filename"]}"\r\nContent-Type: image/png\r\n\r\n').encode())
+            parts.extend([asset["bytes"], b"\r\n"])
+        parts.append(f"--{boundary}--\r\n".encode())
+        body = b"".join(parts)
+        if len(body) > 20 * 1024 * 1024:
+            raise WorkerError("academic_media_invalid")
+        return body, "multipart/form-data; boundary=" + boundary
+
+    def _send_payload(self, api_url: str, payload: dict[str, Any], *, media_count: int | None = None, raw_body: bytes | None = None, content_type: str = "application/json") -> int:
         request = urllib.request.Request(
             api_url,
-            data=json.dumps(payload).encode(),
-            headers={"content-type": "application/json"},
+            data=json.dumps(payload).encode() if raw_body is None else raw_body,
+            headers={"content-type": content_type},
             method="POST",
         )
         try:
@@ -102,6 +161,11 @@ class TelegramApiClient:
         if result.get("ok") is False:
             self._rejected(result)
         message = result.get("result")
+        if media_count is not None:
+            if (not isinstance(message, list) or len(message) != media_count
+                    or any(not isinstance(item, dict) or type(item.get("message_id")) is not int or item["message_id"] <= 0 for item in message)):
+                raise TelegramDeliveryError("unknown", "telegram_unverified_response")
+            message = message[0]
         message_id = message.get("message_id") if isinstance(message, dict) else None
         if (
             result.get("ok") is not True

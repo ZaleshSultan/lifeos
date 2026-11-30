@@ -143,3 +143,184 @@ set local role service_role;
 select public.academic_service('f0000000-0000-4000-8000-000000000001','overview');
 commit;
 select academic_test.assert(true,'academic overview works in a read-only transaction');
+
+-- Explicit personal notification rules: invented owners, no Telegram transport.
+do $$
+declare u uuid:='f0000000-0000-4000-8000-000000000004';other_u uuid:='f0000000-0000-4000-8000-000000000002';
+ d date:=(clock_timestamp()at time zone'Asia/Almaty')::date+2;probe timestamptz;payload jsonb;v jsonb;
+ source_id uuid:='f4000000-0000-4000-8000-000000000001';coalesce_id uuid:='f4000000-0000-4000-8000-000000000002';
+ fx_id uuid:='f4000000-0000-4000-8000-000000000003';live_id uuid:='f4000000-0000-4000-8000-000000000004';
+ personal_id uuid;reminder_id uuid;old_id uuid;claim public.reminders;amount integer;rev integer;
+begin
+ probe:=(d+time'06:00')at time zone'Asia/Almaty';
+ insert into auth.users values(u);
+ insert into public.profiles(user_id,status,role,telegram_user_id,timezone)values(u,'active','user',700004,'Asia/Almaty');
+ insert into public.study_courses(id,user_id,code,title,status)values('f1000000-0000-4000-8000-000000000004',u,'NEWS101','Synthetic new course','active');
+ insert into public.source_events(id,user_id,source_key,event_type,title,location,starts_at,ends_at,status,raw_json)values
+ (source_id,u,'manual','academic_event','Файнал · Synthetic new course','AITU, C1.3.319',(d+time'10:00')at time zone'Asia/Almaty',(d+time'11:00')at time zone'Asia/Almaty','active','{"category":"final","timezone":"Asia/Almaty","courseTitle":"Synthetic new course"}'),
+ (coalesce_id,u,'manual','academic_event','Файнал · Synthetic early course','AITU, C1.3.323K',(d+time'08:00')at time zone'Asia/Almaty',(d+time'09:00')at time zone'Asia/Almaty','active','{"category":"final","timezone":"Asia/Almaty","courseTitle":"Synthetic early course"}'),
+ (fx_id,u,'manual','academic_event','FX · Synthetic reserve (резерв)','AITU, C1.2.233L',(d+time'11:00')at time zone'Asia/Almaty',(d+time'12:00')at time zone'Asia/Almaty','tentative','{"category":"examfx","timezone":"Asia/Almaty","courseTitle":"Synthetic reserve","reserve":true}'),
+ ('f4000000-0000-4000-8000-000000000009',other_u,'manual','academic_event','Foreign owner examination','AITU, C1.3.361',(d+time'12:00')at time zone'Asia/Almaty',null,'active','{"category":"final","timezone":"Asia/Almaty"}');
+ payload:=jsonb_build_object('requestId','advanced-synthetic-import','sources',jsonb_build_array(
+  academic_test.source('advanced-owner','owner_provided'),academic_test.source('advanced-timetable'),academic_test.source('synthetic-calendar','official_calendar')),
+  'events',jsonb_build_array(
+   academic_test.event('advanced-driving','advanced-owner','personal_exam','Synthetic driving exam',(d+time'16:00')at time zone'Asia/Almaty')||'{"location":"Synthetic city, Road 8"}'::jsonb,
+   academic_test.event('advanced-proposal','advanced-owner','personal_exam','Synthetic unconfirmed proposal',(d+time'17:00')at time zone'Asia/Almaty'),
+   academic_test.event('advanced-duplicate','advanced-timetable','university_exam','Synthetic new course',(d+time'10:00')at time zone'Asia/Almaty')||'{"courseCode":null}'::jsonb,
+   academic_test.event('advanced-unapproved-fx','advanced-timetable','university_exam','Synthetic unapproved FX',(d+time'13:00')at time zone'Asia/Almaty')||'{"courseCode":null,"sourceTypeCode":"examfx"}'::jsonb));
+ perform public.academic_service(u,'import',payload);
+ select id into personal_id from public.academic_events where user_id=u and event_key='advanced-driving';
+ perform public.academic_service(u,'revise_event',jsonb_build_object('id',personal_id,'expectedRevision',1,'confirmed',true,'patch',jsonb_build_object('status','confirmed')));
+ perform public.academic_service(u,'save_preferences',jsonb_build_object('expectedRevision',0,'preferences',public.academic_default_preferences()||
+  '{"classAlertsEnabled":true,"classOffsetMinutes":60,"examAlertsEnabled":true,"examOffsetsMinutes":[60],"personalAlertsEnabled":true,"personalOffsetsMinutes":[60]}'::jsonb));
+ perform academic_test.assert(not exists(select from public.academic_pending_candidates(u,probe)),'advanced rules require explicit separate opt-in');
+ insert into public.academic_notification_rules(user_id,morning_exam_enabled)values(u,true);
+ perform academic_test.assert((select count(*)=3 from public.academic_notification_exams(u,probe)),'source finals and confirmed personal union with equivalent academic duplicate suppressed');
+ perform academic_test.assert((select x->>'room'='C1.3.319' from public.academic_notification_exams(u,probe)x where x->>'id'=source_id::text),'exact saved room normalized without suffix substitution');
+ perform academic_test.assert((select x->'endsAt'='null'::jsonb and x->'room'='null'::jsonb from public.academic_notification_exams(u,probe)x where x->>'id'=personal_id::text),'driving unknown end and noncampus address remain unchanged');
+ perform academic_test.assert(not exists(select from public.academic_notification_exams(u,probe)x where x->>'title'='Foreign owner examination'),'normalized exam helper is owner scoped');
+ perform academic_test.assert((select count(*)=1 from public.academic_pending_candidates(u,probe)x where x->>'kind'='exam_morning'),'one morning group for a day with three eligible exams');
+ perform academic_test.assert((select jsonb_array_length(x->'exams')=3 and(x->>'dueAt')::timestamptz=(d+time'07:00')at time zone'Asia/Almaty' from public.academic_pending_candidates(u,probe)x where x->>'kind'='exam_morning'),'missing daily preferences uses seven Astana and includes full group');
+ perform academic_test.assert((select count(*)=2 from public.academic_pending_candidates(u,probe)x where x->>'mode'='hour'),'hour at same instant as morning coalesces into single morning message');
+ perform academic_test.assert((select x->>'message' like '%10:00–11:00%' and x->>'message' like '%16:00%' and x->>'message' like '%Synthetic city, Road 8%' from public.academic_pending_candidates(u,probe)x where x->>'kind'='exam_morning'),'morning message preserves complete intervals and personal address');
+ perform academic_test.assert(not exists(select from public.academic_candidate_rows(u,(d+time'06:59')at time zone'Asia/Almaty')),'future candidates never authorize an early send');
+ perform academic_test.assert((select count(*)=1 from public.academic_candidate_rows(u,(d+time'07:00')at time zone'Asia/Almaty')),'morning authorization opens exactly at saved time');
+ perform academic_test.assert(not exists(select from public.academic_candidate_rows(u,(d+time'07:05')at time zone'Asia/Almaty')),'expired five-minute morning window fails closed');
+ update public.source_events set raw_json=raw_json||'{"fx_grade_received":true}'::jsonb where id=fx_id;
+ perform academic_test.assert(not exists(select from public.academic_notification_exams(u,probe)x where x->>'id'=fx_id::text),'FX grade alone cannot enable reserve');
+ update public.source_events set raw_json=raw_json||'{"du_application_confirmed":"true"}'::jsonb where id=fx_id;
+ perform academic_test.assert(not exists(select from public.academic_notification_exams(u,probe)x where x->>'id'=fx_id::text),'string DU confirmation cannot masquerade as boolean consent');
+ update public.source_events set raw_json=raw_json||'{"du_application_confirmed":true}'::jsonb where id=fx_id;
+ perform academic_test.assert(exists(select from public.academic_notification_exams(u,probe)x where x->>'id'=fx_id::text),'both explicit FX and DU confirmations enable tentative reserve');
+ update public.source_events set raw_json=raw_json||'{"du_application_confirmed":false}'::jsonb where id=fx_id;
+ perform academic_test.assert(not exists(select from public.academic_notification_exams(u,probe)x where x->>'id'=fx_id::text),'revoked DU confirmation immediately removes FX');
+ insert into public.daily_life_preferences(user_id,preferences)values(u,'{"morningTime":"07:30","morningEnabled":false}');
+ perform academic_test.assert((select(x->>'dueAt')::timestamptz=(d+time'07:30')at time zone'Asia/Almaty' from public.academic_pending_candidates(u,probe)x where x->>'kind'='exam_morning'),'exam morning uses saved clock independently of general digest opt-in');
+ update public.daily_life_preferences set preferences='{"morningTime":"07:00","morningEnabled":false}' where user_id=u;
+ perform public.plan_academic_notifications(u);
+ select j.reminder_id into reminder_id from public.academic_notification_jobs j where j.user_id=u and j.reference_key='source:'||source_id::text order by j.due_at desc limit 1;
+ perform academic_test.assert(reminder_id is not null and(select status='pending' from public.reminders where id=reminder_id),'future exam hour appears immediately in existing reminder queue');
+ perform academic_test.assert(not exists(select from public.reminders r cross join lateral jsonb_array_elements(r.metadata_json->'academic_exams')x cross join lateral jsonb_object_keys(x)k where r.id=reminder_id and k in('id','key','fingerprint','source_kind','description','subject','approvals')),'presentation metadata contains no internal binding IDs or approval data');
+ update public.source_events set starts_at=(d+time'12:00')at time zone'Asia/Almaty',ends_at=(d+time'13:00')at time zone'Asia/Almaty' where id=coalesce_id;
+ perform public.plan_academic_notifications(u);
+ perform academic_test.assert((select r.status='pending' and r.metadata_json->'academic_exams'->0->>'title'='Файнал · Synthetic new course' from public.reminders r join public.academic_notification_jobs j on j.reminder_id=r.id where j.user_id=u and j.kind='exam_morning'),'morning group refreshes and sorts changed time before delivery');
+ update public.source_events set starts_at=(d+time'08:00')at time zone'Asia/Almaty',ends_at=(d+time'09:00')at time zone'Asia/Almaty' where id=coalesce_id;
+ perform public.plan_academic_notifications(u);
+ update public.source_events set location='AITU, C1.3.361' where id=source_id;
+ perform academic_test.assert((select status='cancelled' from public.reminders where id=reminder_id),'room change immediately invalidates prepared source notification');
+ perform public.plan_academic_notifications(u);
+ perform academic_test.assert((select status='pending' and metadata_json->>'academic_room'='C1.3.361' from public.reminders where id=reminder_id),'ordinary poll rebuilds unsent same-time job with new exact room');
+ update public.source_events set raw_json=raw_json||'{"unrelated_note":"preserve"}'::jsonb where id=source_id;
+ perform academic_test.assert((select status='pending' from public.reminders where id=reminder_id),'unrelated source metadata does not invalidate correct pending job');
+ old_id:=reminder_id;
+ update public.reminders set status='sent',delivery_attempts=1,telegram_message_id=9004 where id=old_id;
+ update public.source_events set starts_at=starts_at+interval'1 hour',ends_at=ends_at+interval'1 hour' where id=source_id;
+ perform public.plan_academic_notifications(u);
+ select j.reminder_id into reminder_id from public.academic_notification_jobs j where j.user_id=u and j.reference_key='source:'||source_id::text order by j.due_at desc limit 1;
+ perform academic_test.assert(reminder_id<>old_id and(select status='sent' and delivery_attempts=1 and telegram_message_id=9004 from public.reminders where id=old_id),'reschedule creates a new due instance while preserving acknowledged receipt');
+ update public.reminders set status='unknown',delivery_attempts=1 where id=reminder_id;
+ update public.source_events set title='Файнал · Synthetic renamed course' where id=source_id;
+ perform public.plan_academic_notifications(u);
+ perform academic_test.assert((select status='unknown' and delivery_attempts=1 from public.reminders where id=reminder_id),'same-time title edits never reopen ambiguous delivery');
+ update public.source_events set status='cancelled' where id=source_id;
+ perform public.plan_academic_notifications(u);
+ perform academic_test.assert(not exists(select from public.academic_pending_candidates(u,probe)x where x->>'referenceKey'='source:'||source_id::text),'cancelled source cannot generate an hour notification');
+ -- No old weekly template is trusted without an explicit current verification.
+ insert into public.course_schedules(study_course_id,day_of_week,start_time,end_time,room)values
+  ('f1000000-0000-4000-8000-000000000004',lower(to_char(d,'FMDay')),'09:00','10:00','C1.3.361');
+ perform academic_test.assert(not exists(select from public.academic_pending_candidates(u,probe)x where x->>'kind'='class'),'unverified old weekly schedule produces no class job despite consent');
+ perform public.academic_service(u,'import',jsonb_build_object('requestId','advanced-teaching-fixture','sources',jsonb_build_array(academic_test.source('synthetic-calendar','official_calendar')),
+  'events',jsonb_build_array(academic_test.period('advanced-teaching','calendar_period',1,d-2,d+10,'teaching'))));
+ perform public.academic_service(u,'verify_schedule',jsonb_build_object('expectedRevision',0,'validFrom',d-2,'validThrough',d+1,'sourceLabel','Synthetic disposable current timetable','confirmed',true));
+ perform academic_test.assert(exists(select from public.academic_pending_candidates(u,probe)x where x->>'kind'='class' and x->>'offset'='60'),'current reviewed teaching schedule permits saved sixty-minute class offset');
+ perform academic_test.assert(not exists(select from public.academic_pending_candidates(u,probe+interval'7 days')x where x->>'kind'='class'),'expired verification blocks recurring class notifications');
+ update public.academic_notification_preferences set preferences=preferences||'{"quietStart":"06:00","quietEnd":"08:00"}'::jsonb,revision=revision+1 where user_id=u;
+ perform academic_test.assert(exists(select from public.academic_pending_candidates(u,probe)x where x->>'kind'='exam_morning'),'night planning retains visible future morning jobs');
+ perform academic_test.assert(not exists(select from public.academic_candidate_rows(u,(d+time'07:00')at time zone'Asia/Almaty')),'final quiet-hour fence refuses delivery without shifting exact times');
+ update public.academic_notification_preferences set preferences=preferences||'{"quietStart":"00:00","quietEnd":"00:00"}'::jsonb,revision=revision+1 where user_id=u;
+ -- Real queue lease/begin/finish path, with mocked acknowledgement (no HTTP).
+ insert into public.source_events(id,user_id,source_key,event_type,title,location,starts_at,status,raw_json)values
+  (live_id,u,'manual','academic_event','Synthetic due exam','AITU, C1.3.323K',clock_timestamp()+interval'60 minutes','active','{"category":"final","timezone":"Asia/Almaty"}');
+ perform public.plan_academic_notifications(u);
+ select j.reminder_id into reminder_id from public.academic_notification_jobs j where j.user_id=u and j.reference_key='source:'||live_id::text order by j.due_at desc limit 1;
+ select *into claim from public.claim_due_reminders(clock_timestamp(),100) where id=reminder_id;
+ perform academic_test.assert(claim.id is not null,'due advanced source notification uses atomic existing queue claim');
+ update public.reminders set metadata_json=jsonb_set(metadata_json,'{academic_exams,0,room}','"C1.3.319"'::jsonb) where id=reminder_id;
+ perform academic_test.assert(public.begin_notification_delivery('reminder',u,claim.id,claim.claim_token)is null,'tampered room inside full exam metadata fails before external send');
+ perform academic_test.assert((select status='cancelled' and delivery_attempts=0 from public.reminders where id=reminder_id),'rejected metadata consumes no delivery attempt');
+ perform public.plan_academic_notifications(u);
+ select *into claim from public.claim_due_reminders(clock_timestamp(),100) where id=reminder_id;
+ perform academic_test.assert(public.begin_notification_delivery('reminder',other_u,claim.id,claim.claim_token)is null,'foreign owner cannot begin another owner advanced delivery');
+ perform academic_test.assert(public.begin_notification_delivery('reminder',u,claim.id,claim.claim_token)=700004,'valid full metadata passes existing durable send boundary');
+ perform academic_test.assert(public.finish_notification_delivery('reminder',u,claim.id,claim.claim_token,'sent','none',9010,null),'advanced send persists acknowledged receipt through existing finish');
+ -- Source cancellation and FX revocation after claim are final-send fences.
+ insert into public.source_events(id,user_id,source_key,event_type,title,location,starts_at,status,raw_json)values
+  ('f4000000-0000-4000-8000-000000000005',u,'manual','academic_event','Synthetic due FX','AITU, C1.3.361',clock_timestamp()+interval'60 minutes','tentative','{"category":"examfx","timezone":"Asia/Almaty","fx_grade_received":true,"du_application_confirmed":true}');
+ perform public.plan_academic_notifications(u);
+ select j.reminder_id into old_id from public.academic_notification_jobs j where j.user_id=u and j.reference_key='source:f4000000-0000-4000-8000-000000000005' order by j.due_at desc limit 1;
+ select *into claim from public.claim_due_reminders(clock_timestamp(),100) where id=old_id;
+ perform academic_test.assert(claim.id is not null,'approved FX can enter existing preparation lease');
+ update public.source_events set raw_json=raw_json||'{"du_application_confirmed":false}'::jsonb where id='f4000000-0000-4000-8000-000000000005';
+ perform academic_test.assert(public.begin_notification_delivery('reminder',u,claim.id,claim.claim_token)is null,'DU revocation after claim refuses final FX send');
+ perform academic_test.assert((select status='cancelled' and delivery_attempts=0 from public.reminders where id=old_id),'revoked FX retains history without any external attempt');
+ insert into public.source_events(id,user_id,source_key,event_type,title,location,starts_at,status,raw_json)values
+  ('f4000000-0000-4000-8000-000000000006',u,'manual','academic_event','Synthetic cancelled due exam','AITU, C1.3.361',clock_timestamp()+interval'60 minutes','active','{"category":"final","timezone":"Asia/Almaty"}');
+ perform public.plan_academic_notifications(u);
+ select j.reminder_id into old_id from public.academic_notification_jobs j where j.user_id=u and j.reference_key='source:f4000000-0000-4000-8000-000000000006' order by j.due_at desc limit 1;
+ select *into claim from public.claim_due_reminders(clock_timestamp(),100) where id=old_id;
+ perform academic_test.assert(claim.id is not null,'active source exam can enter existing preparation lease');
+ update public.source_events set status='cancelled' where id='f4000000-0000-4000-8000-000000000006';
+ perform academic_test.assert(public.begin_notification_delivery('reminder',u,claim.id,claim.claim_token)is null,'source cancellation after claim refuses final send');
+ perform academic_test.assert((select status='cancelled' and delivery_attempts=0 from public.reminders where id=old_id),'cancelled prepared source consumes no delivery attempt');
+ update public.academic_notification_rules set morning_exam_enabled=false where user_id=u;
+ perform public.plan_academic_notifications(u);
+ perform academic_test.assert((select status='sent' and delivery_attempts=1 from public.reminders where id=reminder_id),'advanced opt-out preserves acknowledged delivery');
+ perform academic_test.assert(not exists(select from public.reminders r join public.academic_notification_jobs j on j.reminder_id=r.id where r.user_id=u and j.kind='exam_morning' and r.status in('pending','processing')),'advanced opt-out removes queued morning groups');
+end;
+$$;
+select academic_test.assert(not has_table_privilege('authenticated','public.academic_notification_rules','select'),'browser cannot read private notification rules');
+select academic_test.assert(not has_function_privilege('authenticated','public.academic_notification_exams(uuid,timestamptz)','execute'),'browser cannot call owner-parameterized normalized exam helper');
+select academic_test.assert(not has_function_privilege('anon','public.academic_pending_candidates(uuid,timestamptz)','execute'),'anonymous future planning helper is revoked');
+
+-- Reconciliation across dates must recover automatic invalidations while
+-- preserving manual cancellation and every attempted/terminal receipt.
+do $$
+declare u uuid:='f0000000-0000-4000-8000-000000000005';
+ d date:=(clock_timestamp()at time zone'Asia/Almaty')::date+3;
+ a uuid:='f5000000-0000-4000-8000-000000000001';b uuid:='f5000000-0000-4000-8000-000000000002';
+ morning_a uuid;morning_b uuid;hour_b uuid;before_count integer;
+begin
+ insert into auth.users values(u);
+ insert into public.profiles(user_id,status,role,telegram_user_id,timezone)values(u,'active','user',700005,'Asia/Almaty');
+ perform public.academic_service(u,'save_preferences',jsonb_build_object('expectedRevision',0,'preferences',
+  public.academic_default_preferences()||'{"examAlertsEnabled":true,"examOffsetsMinutes":[60],"quietStart":"00:00","quietEnd":"00:00"}'::jsonb));
+ insert into public.academic_notification_rules(user_id,morning_exam_enabled)values(u,true);
+ insert into public.source_events(id,user_id,source_key,event_type,title,location,starts_at,status,raw_json)values
+  (a,u,'manual','academic_event','Synthetic first date final','AITU, C1.3.323K',(d+time'10:00')at time zone'Asia/Almaty','active','{"category":"final","timezone":"Asia/Almaty"}'),
+  (b,u,'manual','academic_event','Synthetic second date final','AITU, C1.3.361',(d+1+time'10:00')at time zone'Asia/Almaty','active','{"category":"final","timezone":"Asia/Almaty"}');
+ perform public.plan_academic_notifications(u);
+ select reminder_id into morning_a from public.academic_notification_jobs where user_id=u and kind='exam_morning' and reference_key='exams:'||d::text;
+ select reminder_id into morning_b from public.academic_notification_jobs where user_id=u and kind='exam_morning' and reference_key='exams:'||(d+1)::text;
+ select reminder_id into hour_b from public.academic_notification_jobs where user_id=u and kind='university_exam' and reference_id=b;
+ perform academic_test.assert(morning_a is not null and morning_b is not null and morning_a<>morning_b,'two future exam dates have separate original morning bindings');
+ select count(*) into before_count from public.reminders where user_id=u;
+ update public.source_events set location='AITU, C1.2.233L' where id=a;
+ perform academic_test.assert((select status='cancelled' and last_error_code='academic_source_or_consent_changed' from public.reminders where id=morning_b),'source trigger marks unrelated-date morning as automatic invalidation');
+ perform public.plan_academic_notifications(u);
+ perform academic_test.assert((select count(*)=2 and bool_and(r.status='pending') from public.academic_notification_jobs j join public.reminders r on r.id=j.reminder_id where j.user_id=u and j.kind='exam_morning'),'one event change restores both future morning groups on ordinary poll');
+ perform academic_test.assert((select reminder_id=morning_b from public.academic_notification_jobs where user_id=u and kind='exam_morning' and reference_key='exams:'||(d+1)::text),'unchanged future morning retains original reminder identity');
+ perform academic_test.assert((select count(*)=before_count from public.reminders where user_id=u),'automatic group repair creates no duplicate reminder rows');
+ update public.reminders set status='cancelled',last_error_code=null where id=morning_b;
+ perform public.plan_academic_notifications(u);
+ perform academic_test.assert((select status='cancelled' and last_error_code is null and delivery_attempts=0 from public.reminders where id=morning_b),'manual unchanged morning cancellation with null reason stays cancelled');
+ update public.reminders set status='cancelled',last_error_code=null where id=hour_b;
+ perform public.plan_academic_notifications(u);
+ perform academic_test.assert((select status='cancelled' and last_error_code is null and delivery_attempts=0 from public.reminders where id=hour_b),'manual unchanged hour cancellation with null reason stays cancelled');
+ update public.reminders set status='cancelled',last_error_code='academic_source_or_consent_changed',delivery_attempts=1 where id=morning_b;
+ perform public.plan_academic_notifications(u);
+ perform academic_test.assert((select status='cancelled' and delivery_attempts=1 from public.reminders where id=morning_b),'attempted automatic invalidation is never reopened');
+ update public.reminders set status='cancelled',last_error_code='academic_source_or_consent_changed',failure_count=1 where id=hour_b;
+ perform public.plan_academic_notifications(u);
+ perform academic_test.assert((select status='cancelled' and failure_count=1 and delivery_attempts=0 from public.reminders where id=hour_b),'failed preparation history is never reset by automatic repair');
+end;
+$$;

@@ -87,7 +87,7 @@ export interface TelegramInlineKeyboardMarkup {
 }
 
 export interface TelegramReplyKeyboardMarkup {
-  keyboard: Array<Array<{ text: string }>>;
+  keyboard: Array<Array<{ text: string; web_app?: { url: string } }>>;
   resize_keyboard?: boolean;
   is_persistent?: boolean;
 }

@@ -82,6 +82,23 @@ two hours and thirty minutes. These lists are suggestions until their category
 is explicitly enabled. Already confirmed or ambiguous delivery receipts are not
 reopened when an offset or preference changes.
 
+An additional per-owner morning-exam rule can use the saved Daily Life morning
+clock, falling back to 07:00 in Asia/Almaty. It does not opt anyone into other
+notification categories. The existing reminder queue holds the day's grouped
+exam message and the configured lead-time messages, including explicitly tagged
+manual calendar examinations. If an examination's hourly reminder coincides with
+its morning message, only the grouped morning message is queued. Future jobs are
+reconciled against the saved source facts and checked again at the send fence.
+
+Reserve FX events are excluded until both `fx_grade_received` and
+`du_application_confirmed` are explicitly true in the owned source event's
+`raw_json`. The presence of an FX timetable slot is not evidence of either fact;
+there is no automatic DU confirmation integration. Cancelling or moving the
+source event invalidates its pending messages without reopening sent or
+uncertain delivery receipts. Weekly classes still require a verified date range
+and a confirmed teaching period; an old weekly schedule alone cannot establish
+that classes continue during the examination period.
+
 Physical AITU timetable clocks and calendar dates belong to Asia/Almaty, even when
 the owner changes their profile timezone while travelling. Persistent instants
 remain UTC. Personal-event clocks use their own stored timezone; quiet hours and
@@ -129,11 +146,21 @@ version and full MIT attribution are retained with the source assets. Static roo
 PNGs are prepared once from pinned, sanitized public floor geometry, with exact
 room identifiers and byte hashes. There is no browser startup per notification.
 
-Only a reviewed exact room or explicit reviewed alias can select a preview.
+The interactive map can resolve explicitly reviewed room aliases.
 Ambiguous rooms, wrong suffixes, missing geometry or missing/corrupt built assets
 use the labelled interactive map link. The upstream map has no supported room
 URL parameter; appending a guessed `?room=` does not create a verified deep link.
 Personal addresses are not geocoded or mapped onto the university campus.
+
+Telegram notifications use exact full room identifiers only, including their
+suffix. Known location decoration such as `AITU,` is removed without changing
+the identifier; the interactive map's historical aliases do not authorize a
+different room image in a notification. A personal event includes its literal
+address and an encoded map-search link. Grouped exam messages can attach several
+verified room images through one Telegram album request and the same durable
+delivery receipt; an ambiguous album outcome is never resent as text.
+Verified PNG bytes are uploaded directly from the bounded local cache, so
+Telegram does not depend on public-site access through Cloudflare.
 
 When a verified preview is available, the existing Telegram client can send it
 with a bounded plain-text caption. Otherwise it sends the source facts and map

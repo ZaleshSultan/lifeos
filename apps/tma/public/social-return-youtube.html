@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; style-src 'sha256-x9Od6ba+6BB2yXgRwAiUdNzsHLxgqHR0xWdewdr/qkI='; script-src 'sha256-KwDjH3wmt0upiPg0dAH8FI7suijlEJvU5MyIj4SgkdE='; form-action https://xmnwwkpzvuffbxfmwquq.supabase.co https://accounts.google.com https://www.instagram.com https://api.instagram.com https://www.tiktok.com"><title>Возврат от YouTube · LifeOS</title>
+<script>'use strict';
+(() => {
+  const path = location.pathname;
+  const platforms = new Map([['youtube','YouTube'],['instagram','Instagram'],['tiktok','TikTok']]);
+  const match = /^\/tma\/social-return-(youtube|instagram|tiktok)\.html$/.exec(path);
+  const start = path === '/tma/social-connect.html';
+  const args = new URLSearchParams(start ? location.hash.slice(1) : location.search);
+  const hasInviteQuery = start && Boolean(location.search);
+  history.replaceState(null, '', path);
+  const service = 'https://xmnwwkpzvuffbxfmwquq.supabase.co/functions/v1/lifeos-dev-agent/';
+  const single = key => args.getAll(key).length === 1 ? args.get(key) : '';
+  const opaque = value => value.length === 43 && !/[^a-zA-Z0-9_-]/.test(value);
+  document.addEventListener('DOMContentLoaded', () => {
+    const form = document.getElementById('connect');
+    const heading = document.getElementById('heading');
+    const message = document.getElementById('message');
+    const button = document.getElementById('go');
+    const field = (name,value) => {
+      const input = document.createElement('input');
+      input.type = 'hidden'; input.name = name; input.value = value;
+      form.append(input);
+    };
+    if (start) {
+      const platform = single('provider'), invite = single('invite');
+      if (hasInviteQuery || !platforms.has(platform) || !opaque(invite) || [...args].length !== 2) return;
+      const name = platforms.get(platform);
+      heading.textContent = 'Подключить ' + name + ' к LifeOS';
+      message.textContent = 'Вы перейдёте на ' + name + ', чтобы выбрать аккаунт и разрешить чтение статистики роликов. Вход выполняется на странице платформы.';
+      form.action = service + 'social-start/' + platform;
+      field('invite', invite);
+      button.textContent = 'Продолжить в ' + name;
+      form.addEventListener('submit', () => { button.disabled = true; });
+      form.hidden = false;
+      return;
+    }
+    if (!match) return;
+    const state = single('state'), hasCode = args.has('code'), hasError = args.has('error');
+    if (!opaque(state) || hasCode === hasError) return;
+    const key = hasCode ? 'code' : 'error', value = single(key);
+    if (!value || value.length > (hasCode ? 8192 : 256) || /[\u0000-\u001f\u007f]/u.test(value)) return;
+    heading.textContent = 'Завершаем подключение';
+    message.textContent = 'Передаём ответ ' + platforms.get(match[1]) + ' в LifeOS. Дождитесь сообщения о результате.';
+    form.action = service + 'social-callback/' + match[1];
+    field('state', state); field(key, hasCode ? value : 'access_denied');
+    form.submit();
+  }, {once:true});
+})();</script>
+<style>:root{color-scheme:light dark;font-family:system-ui,sans-serif;background:#eff4f2;color:#182c2b}*{box-sizing:border-box}body{margin:0}main{max-width:38rem;margin:clamp(2rem,10vh,7rem) auto;padding:1.5rem}h1{font-size:clamp(1.8rem,6vw,2.6rem);line-height:1.13;margin:.4em 0}h2{font-size:1.18rem;margin:1.6em 0 .35em}p{font-size:1.03rem;line-height:1.57;margin:.6em 0 1em}a{color:#146854;text-underline-offset:3px}button{font:inherit;font-weight:650;color:#fff;background:#116c59;border:0;border-radius:.55rem;padding:.8rem 1.15rem;cursor:pointer}button:focus-visible,a:focus-visible{outline:3px solid #4c99b1;outline-offset:4px}footer{margin-top:2.1rem;font-size:.92rem}.brand{font-size:.98rem;font-weight:700;color:#306959;letter-spacing:.03em}@media(prefers-color-scheme:dark){:root{background:#122322;color:#e7f2ee}.brand,a{color:#8de0bd}button{background:#98dec4;color:#0d3026}}</style>
+</head><body><main><p class="brand">LifeOS</p><h1 id="heading">Возврат в LifeOS</h1><p id="message">Параметры подключения не получены. Вернитесь в личный чат и запросите новую ссылку для этой платформы.</p>
+<form id="connect" method="post" hidden autocomplete="off"><button id="go" type="submit">Продолжить</button></form><noscript><p>Для безопасной передачи ответа платформы включите JavaScript и откройте новую ссылку из Telegram.</p></noscript><footer><a href="/tma/social-privacy.html">Использование данных</a></footer></main></body></html>
