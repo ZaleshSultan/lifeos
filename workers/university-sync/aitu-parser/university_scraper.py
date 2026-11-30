@@ -63,6 +63,7 @@ from common.lifeos_sync import (  # noqa: E402
 
 from common.academic_sync import load_courses, match_course, sync_assessment, mark_missing_grades, link_course
 from common.moodle_grades import attach_course_total, normalize_title, number, parse_report, ws_course_total
+from grade_overview import html_overview, ws_overview
 from common.lms_sync_lease import LmsSyncLease, guard_lms_client
 from moodle_session_security import MoodleSessionError, SsoDiagnostics, safe_url, secure_request, valid_sso_cookie, MOODLE_HOST, MICROSOFT_HOST
 from moodle_activities import AssignmentSnapshot, GradeSnapshot, UnsupportedMoodlePage, activity_links, parse_activity
@@ -609,6 +610,24 @@ class MoodleClient:
         if self._moodle_user_id and _authenticated_moodle_user_id(response.text, response.url) != self._moodle_user_id:
             raise MoodleSessionError("session_expired")
         return response
+
+    def course_overview(self):
+        if self.is_mocked:
+            raise SyncError("Live overview required")
+        if self._session is None:
+            if self._ws_token:
+                return ws_overview(self._ws_call("gradereport_overview_get_course_grades", userid=0))
+            if self._sso_cookie:
+                self.validate_sso_session()
+            elif not self._form_login():
+                raise MoodleSessionError("session_expired")
+        if not self._moodle_user_id:
+            raise MoodleSessionError("session_expired")
+        response = self._moodle_get(BASE_URL + "/grade/report/overview/index.php")
+        response.raise_for_status()
+        if urllib.parse.urlsplit(response.url).path != "/grade/report/overview/index.php":
+            raise SyncError("Unexpected Moodle overview response")
+        return html_overview(_bs4_parse(response.text), self._moodle_user_id, MOODLE_HOST)
 
     def _scrape_enrolled_course_ids(self) -> list[tuple[int, str]]:
         """

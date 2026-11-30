@@ -1405,6 +1405,8 @@ export interface TmaStudySummary {
 }
 
 export interface LifeOSStore extends LmsSessionStore, WebSessionStore, HealthCredentialStore {
+  listActiveFitnessGoals?(userId: string): Promise<Array<Pick<Database["public"]["Tables"]["fitness_goals"]["Row"], "title" | "target_on" | "target_value" | "target_unit" | "updated_at">>>;
+  listAgataExpenses?(userId: string, start: string, end: string): Promise<Array<{amount: number; currency: string}>>;
   academicConcierge?: AcademicConciergeStore;
   captureInbox?: import("./capture-store.js").CaptureServiceStore;
   dailyLife?: DailyLifeStore;
@@ -6215,6 +6217,24 @@ export class SupabaseLifeOSStore implements LifeOSStore {
       throwSupabaseError(error, "Failed to update reminder metadata");
     }
     return toReminderRecord(data);
+  }
+
+  async listActiveFitnessGoals(userId: string) {
+    const { data, error } = await this.client.from("fitness_goals")
+      .select("title,target_on,target_value,target_unit,updated_at")
+      .eq("user_id", userId).is("archived_at", null).is("completed_at", null)
+      .order("target_on", { nullsFirst: false }).order("id").limit(81);
+    if (error) throwSupabaseError(error, "Could not read fitness goals");
+    return data;
+  }
+
+  async listAgataExpenses(userId: string, start: string, end: string) {
+    const { data, error } = await this.client.from("finance_transactions")
+      .select("amount,currency").eq("user_id", userId).eq("transaction_type", "expense")
+      .eq("status", "confirmed").gte("occurred_on", start).lte("occurred_on", end)
+      .order("occurred_on", { ascending: false }).order("id").limit(501);
+    if (error) throwSupabaseError(error, "Could not read monthly expenses");
+    return data;
   }
 
   async getFinanceBaseCurrency(userId: string): Promise<string> {

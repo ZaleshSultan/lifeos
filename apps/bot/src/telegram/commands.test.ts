@@ -1957,6 +1957,9 @@ function runtime(store = new FakeStore()): TelegramBotRuntime & {
 describe("Telegram persistent menu with capture enabled", () => {
   const menuCases = [
     ["Сегодня", "/today", "На сегодня записей пока нет"],
+    ["Расписание", "/study schedule", "Расписание"],
+    ["Итоги курсов", "/reports", "Итоги курсов"],
+    ["Все разделы", "/sections", "Все разделы LifeOS"],
     ["Дедлайны", "/deadlines", "В LifeOS не найдено заданий с датой сдачи"],
     ["Учёба", "/study", "Курс:"],
     ["Напоминания", "/reminders", "Предстоящих напоминаний нет"],
@@ -2030,8 +2033,66 @@ describe("Telegram persistent menu with capture enabled", () => {
       markup && "keyboard" in markup
         ? markup.keyboard.flat().map((button) => button.text)
         : [],
-    ).toEqual(menuCases.map(([label]) => label));
-    expect(menuCases).toHaveLength(13);
+    ).toEqual(["Сегодня", "Учёба", "Расписание", "Дедлайны", "Итоги курсов", "Все разделы"]);
+    expectNoCapture(context);
+  });
+
+  it.each([
+    ["https://lifeos.zalewko.me", "https://lifeos.zalewko.me/tma/"],
+    ["https://lifeos.zalewko.me/", "https://lifeos.zalewko.me/tma/"],
+    ["https://other.example/", "https://other.example/"],
+    ["https://other.example/life/", "https://other.example/life/"],
+  ])("opens the configured reports and schedule from %s", async (base, expected) => {
+    const context = captureContext();
+    context.tmaUrl = base;
+    await handleTelegramUpdate(privateUpdate("/menu"), context);
+    expect(context.sent.at(-1)?.replyMarkup).toMatchObject({ keyboard: [
+      [{ text: "Сегодня" }, { text: "Учёба" }],
+      [{ text: "Расписание", web_app: { url: expected + "?screen=study&studyTab=schedule" } }, { text: "Дедлайны" }],
+      [{ text: "Итоги курсов", web_app: { url: expected + "?screen=study&studyTab=reports" } }, { text: "Все разделы" }],
+    ] });
+    await handleTelegramUpdate(privateUpdate("/reports"), context);
+    expect(context.sent.at(-1)?.replyMarkup).toMatchObject({ inline_keyboard: [[
+      { text: "Итоги курсов", web_app: { url: expected + "?screen=study&studyTab=reports" } },
+    ]] });
+    expectNoCapture(context);
+  });
+
+  it("retains working study callbacks when a Mini App is unconfigured", async () => {
+    const context = captureContext();
+    context.tmaUrl = undefined;
+    await handleTelegramUpdate(privateUpdate("Учёба"), context);
+    const menu = context.sent.at(-1)?.replyMarkup;
+    const buttons = menu && "inline_keyboard" in menu ? menu.inline_keyboard.flat() : [];
+    expect(buttons.some((button) => button.web_app)).toBe(false);
+    expect(buttons.map((button) => button.callback_data)).toContain("study_tomorrow");
+    await handleTelegramUpdate(callbackUpdate("study_tomorrow"), context);
+    expect(context.sent.at(-1)?.text).toContain("19.05.2026");
+    expectNoCapture(context);
+  });
+
+  it("opens an authorized section without entering capture or starting a workout", async () => {
+    const context = captureContext();
+    await handleTelegramUpdate(privateUpdate("Все разделы"), context);
+    const menu = context.sent.at(-1)?.replyMarkup;
+    const buttons = menu && "inline_keyboard" in menu ? menu.inline_keyboard.flat() : [];
+    expect(buttons.map((button) => button.callback_data)).toEqual(expect.arrayContaining([
+      "nav:finance", "nav:workout_menu", "nav:reminders", "nav:health", "nav:bank", "nav:web", "nav:water", "nav:briefing",
+    ]));
+    await handleTelegramUpdate(callbackUpdate("nav:workout_menu"), context);
+    expect(context.sent.at(-1)?.text).toContain("Активной тренировки нет");
+    expectNoCapture(context);
+  });
+
+  it.each([
+    callbackUpdate("nav:finance", { chatId: 31 }),
+    callbackUpdate("nav:finance", { chatType: "group" }),
+    callbackUpdate("nav:approve"),
+  ])("refuses out-of-scope navigation callbacks", async (incoming) => {
+    const context = captureContext();
+    await handleTelegramUpdate(incoming, context);
+    expect(context.answered.at(-1)?.showAlert).toBe(true);
+    expect(context.sent).toHaveLength(0);
     expectNoCapture(context);
   });
 
@@ -2239,13 +2300,9 @@ describe("Telegram commands", () => {
       resize_keyboard: true,
       is_persistent: true,
       keyboard: [
-        [{ text: "Сегодня" }, { text: "Дедлайны" }],
-        [{ text: "Учёба" }, { text: "Напоминания" }],
-        [{ text: "Тренировки" }, { text: "Финансы" }],
-        [{ text: "Здоровье" }, { text: "Фокус" }],
-        [{ text: "Источники" }, { text: "Режим" }],
-      [{ text: "Погода" }, { text: "Web" }],
-        [{ text: "Банк" }],
+        [{ text: "Сегодня" }, { text: "Учёба" }],
+        [{ text: "Расписание" }, { text: "Дедлайны" }],
+        [{ text: "Итоги курсов" }, { text: "Все разделы" }],
       ],
     });
 

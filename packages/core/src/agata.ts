@@ -4,7 +4,7 @@ export interface AgataCapabilities {
   enabled: false;
   connected: false;
   state: "verified_service_required";
-  personalDataApi: "not_implemented";
+  personalDataApi: "separate_scoped_read_api";
   outboundAnalysis: "disabled";
   operations: readonly [];
   proposedDraftOperations: readonly ["summarize_verified_facts"];
@@ -18,7 +18,7 @@ export function agataCapabilities(): AgataCapabilities {
     enabled: false,
     connected: false,
     state: "verified_service_required",
-    personalDataApi: "not_implemented",
+    personalDataApi: "separate_scoped_read_api",
     outboundAnalysis: "disabled",
     operations: [],
     proposedDraftOperations: ["summarize_verified_facts"],

@@ -46,6 +46,7 @@ import type {
   TelegramBotRuntime,
   TelegramCallbackQuery,
   TelegramMessage,
+  TelegramInlineKeyboardButton,
   TelegramPhotoSize,
   TelegramReplyKeyboardMarkup,
   TelegramUpdate,
@@ -76,6 +77,9 @@ const MAIN_MENU_COMMANDS = new Map<string, ParsedCommand>([
   ["Сегодня", { command: "today", args: "" }],
   ["Дедлайны", { command: "deadlines", args: "" }],
   ["Учёба", { command: "study", args: "" }],
+  ["Расписание", { command: "study", args: "schedule" }],
+  ["Итоги курсов", { command: "study", args: "reports" }],
+  ["Все разделы", { command: "sections", args: "" }],
   ["Тренировки", { command: "workout_menu", args: "" }],
   ["Финансы", { command: "finance", args: "" }],
   ["Здоровье", { command: "health", args: "" }],
@@ -88,25 +92,45 @@ const MAIN_MENU_COMMANDS = new Map<string, ParsedCommand>([
   ["Web", { command: "web", args: "" }],
 ]);
 
-const MAIN_MENU_KEYBOARD: TelegramReplyKeyboardMarkup = {
-  keyboard: [
-    [{ text: "Сегодня" }, { text: "Дедлайны" }],
-    [{ text: "Учёба" }, { text: "Напоминания" }],
-    [{ text: "Тренировки" }, { text: "Финансы" }],
-    [{ text: "Здоровье" }, { text: "Фокус" }],
-    [{ text: "Источники" }, { text: "Режим" }],
-    [{ text: "Погода" }, { text: "Web" }],
-    [{ text: "Банк" }],
-  ],
-  resize_keyboard: true,
-  is_persistent: true,
-};
+function mainMenu(tmaUrl?: string): TelegramReplyKeyboardMarkup {
+  const studyButton = (text: string, tab: "reports" | "schedule") => {
+    const url = tmaUrl && buildStudyScreenUrl(tmaUrl, tab);
+    return url ? { text, web_app: { url } } : { text };
+  };
+  return {
+    keyboard: [
+      [{ text: "Сегодня" }, { text: "Учёба" }],
+      [studyButton("Расписание", "schedule"), { text: "Дедлайны" }],
+      [studyButton("Итоги курсов", "reports"), { text: "Все разделы" }],
+    ],
+    resize_keyboard: true,
+    is_persistent: true,
+  };
+}
 
 function mainMenuForChat(
   message: TelegramMessage,
+  tmaUrl?: string,
 ): TelegramReplyKeyboardMarkup | undefined {
-  return message.chat.type === "private" ? MAIN_MENU_KEYBOARD : undefined;
+  return message.chat.type === "private" ? mainMenu(tmaUrl) : undefined;
 }
+
+// Button payloads select only these fixed command/argument combinations.
+const SECTION_ROWS = [
+  [["Тренировки", "workout_menu"], ["Здоровье", "health"]],
+  [["Финансы", "finance"], ["Банк", "bank"]],
+  [["Фокус", "focus"], ["Режим", "mode"]],
+  [["Вода", "water"], ["Сводка дня", "briefing"]],
+  [["Напоминания", "reminders"], ["Погода", "weather"]],
+  [["Источники", "sources"], ["Помощь", "help"]],
+] as const;
+
+const SECTION_COMMANDS = new Map<string, ParsedCommand>(
+  SECTION_ROWS.flat().map(([, command]) => [
+    `nav:${command}`, { command, args: command === "bank" ? "unmatched" : "" },
+  ]),
+);
+SECTION_COMMANDS.set("nav:web", { command: "web", args: "" });
 
 interface HealthSignalArgs {
   sleepHours?: number;
@@ -125,6 +149,8 @@ const HELP_TEXT = [
   "LifeOS bot commands:",
   "",
   "Core commands:",
+  "/menu — главное меню",
+  "/reports — итоги курсов",
   "/cap quick capture",
   "/log текст — быстро добавить запись в Obsidian Inbox",
   "/task task title",
@@ -157,7 +183,7 @@ const HELP_TEXT = [
   "/mode clear",
   "/course",
   "/study — учебный раздел",
-  "/study today|schedule|grades|calculator|syllabi|map|deadlines",
+  "/study today|schedule|grades|reports|calculator|syllabi|map|deadlines",
   "/course progress [number]",
   "/course topic [text]",
   "/deadlines — список дедлайнов",
@@ -725,7 +751,7 @@ function buildWorkoutScreenUrl(tmaUrl: string): string | null {
 
 function buildStudyScreenUrl(
   tmaUrl: string,
-  tab?: "schedule" | "calculator" | "grades" | "syllabi" | "map",
+  tab?: "schedule" | "calculator" | "grades" | "syllabi" | "map" | "reports",
 ): string | null {
   try {
     const url = new URL(tmaUrl);
@@ -777,7 +803,7 @@ function courseUsage(): string {
   return [
     "Usage:",
     "/course",
-    "/study today|schedule|grades|calculator|syllabi|map|deadlines",
+    "/study today|schedule|grades|reports|calculator|syllabi|map|deadlines",
     "/course progress [number]",
     "/course topic [text]",
   ].join("\n");
@@ -1683,7 +1709,7 @@ async function handleStartCommand(
     await runtime.telegram.sendMessage({
       chatId: message.chat.id,
       text: "Бот LifeOS работает. Выберите раздел ниже или отправьте /help.",
-      replyMarkup: mainMenuForChat(message),
+      replyMarkup: mainMenuForChat(message, runtime.tmaUrl),
     });
     return;
   }
@@ -1704,7 +1730,7 @@ async function handleStartCommand(
       await runtime.telegram.sendMessage({
         chatId: message.chat.id,
         text: "Аккаунт Telegram подключён к LifeOS. Выберите раздел ниже или отправьте /help.",
-        replyMarkup: mainMenuForChat(message),
+        replyMarkup: mainMenuForChat(message, runtime.tmaUrl),
       });
       return;
     } catch (error) {
@@ -1843,7 +1869,7 @@ async function handleApproveCommand(
     .sendMessage({
       chatId: telegramUserId,
       text: "Доступ к LifeOS одобрен. Выберите раздел ниже или отправьте /help.",
-      replyMarkup: MAIN_MENU_KEYBOARD,
+      replyMarkup: mainMenu(runtime.tmaUrl),
     })
     .catch((error: unknown) => {
       console.warn("[telegram] approval notification failed", {
@@ -3325,22 +3351,27 @@ async function handleCourseCommand(
   if (
     normalized === "schedule" ||
     normalized === "grades" ||
+    normalized === "reports" ||
     normalized === "calculator" ||
     normalized === "syllabi"
   ) {
-    const tab = normalized as "schedule" | "grades" | "calculator" | "syllabi";
+    const tab = normalized;
     const studyUrl = runtime.tmaUrl
       ? buildStudyScreenUrl(runtime.tmaUrl, tab)
       : null;
     const labels = {
       schedule: "Расписание",
       grades: "Оценки",
+      reports: "Итоги курсов",
       calculator: "Калькулятор",
       syllabi: "Силабусы",
     } as const;
 
-    const replyMarkup = studyUrl ? {
-      inline_keyboard: [[{ text: `Открыть: ${labels[tab]}`, web_app: { url: studyUrl } }]],
+    const replyMarkup = studyUrl && message.chat.type === "private" ? {
+      inline_keyboard: [[
+        { text: labels[tab], web_app: { url: studyUrl } },
+        ...(tab === "grades" ? [{ text: "Итоги курсов", web_app: { url: buildStudyScreenUrl(studyUrl, "reports")! } }] : []),
+      ]],
     } : undefined;
     if (tab === "grades" && runtime.telegram.sendTable &&
         message.chat.type === "private" && message.from?.id === user!.telegramUserId &&
@@ -3365,7 +3396,9 @@ async function handleCourseCommand(
     }
     await runtime.telegram.sendMessage({
       chatId: message.chat.id,
-      text: studyUrl
+      text: message.chat.type !== "private"
+        ? "Откройте учебный раздел в личном чате с ботом."
+        : studyUrl
         ? `Открываю раздел «${labels[tab]}».`
         : `Раздел «${labels[tab]}» доступен в Mini App. Ссылка Mini App не настроена.`,
       replyMarkup,
@@ -3387,59 +3420,38 @@ async function handleCourseCommand(
       text: course
         ? formatStudyCourse(course)
         : `На <code>${escapeHtml(today)}</code> нет активного учебного курса.`,
-      replyMarkup: studyUrl
-        ? {
-            inline_keyboard: [
-              [{ text: "Открыть учёбу", web_app: { url: studyUrl } }],
-              [
-                {
-                  text: "Расписание",
-                  web_app: {
-                    url: buildStudyScreenUrl(runtime.tmaUrl!, "schedule")!,
-                  },
-                },
-                {
-                  text: "Оценки",
-                  web_app: {
-                    url: buildStudyScreenUrl(runtime.tmaUrl!, "grades")!,
-                  },
-                },
-              ],
-              [
-                {
-                  text: "Калькулятор",
-                  web_app: {
-                    url: buildStudyScreenUrl(runtime.tmaUrl!, "calculator")!,
-                  },
-                },
-                {
-                  text: "Силабусы",
-                  web_app: {
-                    url: buildStudyScreenUrl(runtime.tmaUrl!, "syllabi")!,
-                  },
-                },
-              ],
-              [
-                { text: "Пары сегодня", callback_data: "study_today" },
-                { text: "Дедлайны", callback_data: "study_deadlines" },
-              ],
-              [
-                runtime.tmaUrl
-                  ? {
-                      text: "Карта корпуса",
-                      web_app: {
-                        url: buildStudyScreenUrl(runtime.tmaUrl, "map")!,
-                      },
-                    }
-                  : { text: "Карта корпуса", url: AITU_MAIN_CAMPUS_MAP_URL },
-              ],
-              [
-                { text: "➕ Дедлайн", callback_data: "study_add_deadline" },
-                { text: "✍️ Тема", callback_data: "study_add_topic" },
-              ],
+      replyMarkup: message.chat.type === "private" ? {
+        inline_keyboard: [
+          ...(studyUrl ? [
+            [
+              { text: "Открыть учёбу", web_app: { url: studyUrl } },
+              { text: "Итоги курсов", web_app: { url: buildStudyScreenUrl(studyUrl, "reports")! } },
             ],
-          }
-        : undefined,
+            [
+              { text: "Расписание", web_app: { url: buildStudyScreenUrl(studyUrl, "schedule")! } },
+              { text: "Оценки", web_app: { url: buildStudyScreenUrl(studyUrl, "grades")! } },
+            ],
+          ] : []),
+          [
+            { text: "Пары сегодня", callback_data: "study_today" },
+            { text: "Пары завтра", callback_data: "study_tomorrow" },
+          ],
+          [
+            { text: "Дедлайны", callback_data: "study_deadlines" },
+            studyUrl
+              ? { text: "Карта корпуса", web_app: { url: buildStudyScreenUrl(studyUrl, "map")! } }
+              : { text: "Карта корпуса", url: AITU_MAIN_CAMPUS_MAP_URL },
+          ],
+          ...(studyUrl ? [[
+            { text: "Калькулятор", web_app: { url: buildStudyScreenUrl(studyUrl, "calculator")! } },
+            { text: "Силабусы", web_app: { url: buildStudyScreenUrl(studyUrl, "syllabi")! } },
+          ]] : []),
+          [
+            { text: "Добавить дедлайн", callback_data: "study_add_deadline" },
+            { text: "Записать тему", callback_data: "study_add_topic" },
+          ],
+        ],
+      } : undefined,
     });
     return;
   }
@@ -4272,6 +4284,39 @@ async function handleFinanceFixCommand(
 // ---------------------------------------------------------------------------
 
 const COMMAND_REGISTRY: Record<string, CommandConfig> = {
+  menu: {
+    requiresUser: true,
+    handler: async (_args, message, runtime) => {
+      await runtime.telegram.sendMessage({
+        chatId: message.chat.id,
+        text: message.chat.type === "private" ? "Главное меню LifeOS" : "Откройте меню в личном чате с ботом.",
+        replyMarkup: mainMenuForChat(message, runtime.tmaUrl),
+      });
+    },
+  },
+  sections: {
+    requiresUser: true,
+    handler: async (_args, message, runtime) => {
+      if (message.chat.type !== "private") {
+        await runtime.telegram.sendMessage({ chatId: message.chat.id, text: "Откройте разделы в личном чате с ботом." });
+        return;
+      }
+      const rows: TelegramInlineKeyboardButton[][] = SECTION_ROWS.map((row) =>
+        row.map(([text, command]) => ({ text, callback_data: `nav:${command}` })),
+      );
+      const links: TelegramInlineKeyboardButton[] = [];
+      if (runtime.tmaUrl) links.push({ text: "Мини-приложение", web_app: { url: runtime.tmaUrl } });
+      if (runtime.webDashboardUrl && runtime.webSessionSecret) links.push({ text: "Веб-версия", callback_data: "nav:web" });
+      if (links.length) rows.unshift(links);
+      await runtime.telegram.sendMessage({
+        chatId: message.chat.id, text: "Все разделы LifeOS", replyMarkup: { inline_keyboard: rows },
+      });
+    },
+  },
+  reports: {
+    requiresUser: true,
+    handler: async (_args, message, runtime, user) => handleCourseCommand("reports", message, runtime, user),
+  },
   water: {requiresUser:true,handler:async(args,message,runtime,user)=>handleWaterCommand(args,message,runtime,user!)},
   briefing: {requiresUser:true,handler:async(_args,message,runtime,user)=>handleBriefingCommand("morning",message,runtime,user!)},
   evening: {requiresUser:true,handler:async(_args,message,runtime,user)=>handleBriefingCommand("evening",message,runtime,user!)},
@@ -4867,18 +4912,20 @@ async function handleTelegramCallbackQuery(
   }
 
   const data = callback.data;
+  const section = data && SECTION_COMMANDS.get(data);
   const bankMatch =
     typeof data === "string" ? BANK_MATCH_CALLBACK_PATTERN.exec(data) : null;
 
   const studyAction =
     data === "study_today" ||
+    data === "study_tomorrow" ||
     data === "study_deadlines" ||
     data === "study_add_deadline" ||
     data === "study_add_topic";
 
   const dailyLifeAction = isDailyLifeCallback(data);
   const mealPhotoAction = isMealPhotoCallback(data);
-  if (data !== "workout_start" && !bankMatch && !studyAction && !dailyLifeAction && !mealPhotoAction) {
+  if (data !== "workout_start" && !bankMatch && !section && !studyAction && !dailyLifeAction && !mealPhotoAction) {
     await answer("Эта кнопка недоступна. Откройте раздел заново.");
     return;
   }
@@ -4917,6 +4964,17 @@ async function handleTelegramCallbackQuery(
   }
 
   try {
+    if (section) {
+      await COMMAND_REGISTRY[section.command]!.handler(section.args, { ...message, from: callback.from }, runtime, user);
+      return;
+    }
+    if (data === "study_tomorrow") {
+      const tomorrow = DateTime.fromJSDate(runtime.now?.() ?? new Date())
+        .setZone(user.timezone || LOCAL_TIMEZONE).plus({ days: 1 }).toISODate();
+      if (!tomorrow) throw new Error("Unknown profile time zone");
+      await handleStudyTodaySchedule(message, runtime, user, tomorrow);
+      return;
+    }
     if (mealPhotoAction) {await handleMealPhotoCallback(data!,message,runtime,user);return;}
     if (dailyLifeAction) {await handleDailyLifeCallback(data!,message,runtime,user);return;}
     if (data === "study_today") {
@@ -4934,7 +4992,7 @@ async function handleTelegramCallbackQuery(
         chatId: message.chat.id,
         text: [
           "Добавить дедлайн:",
-          "<code>/deadline 2026-10-12 Лабораторная по ОС</code>",
+          `<code>/deadline ${localDateString(runtime.now?.() ?? new Date(), user.timezone)} Лабораторная по ОС</code>`,
           "",
           "Замени дату и название — запись сразу попадёт в LifeOS.",
         ].join("\n"),
@@ -5063,6 +5121,10 @@ export async function handleTelegramUpdate(
   update: TelegramUpdate,
   runtime: TelegramBotRuntime,
 ): Promise<void> {
+  // The self-hosted web server mounts its Mini App under /tma/ on this origin.
+  if (runtime.tmaUrl === "https://lifeos.zalewko.me" || runtime.tmaUrl === "https://lifeos.zalewko.me/") {
+    runtime = { ...runtime, tmaUrl: "https://lifeos.zalewko.me/tma/" };
+  }
   if (await runtime.voice?.handleUpdate(update, runtime, handleTelegramUpdate)) return;
   if (update.callback_query) {
     await handleTelegramCallbackQuery(update.callback_query, runtime);

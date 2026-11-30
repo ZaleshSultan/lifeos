@@ -442,9 +442,9 @@ class AcademicReminderWorkerTest(unittest.TestCase):
         db = self.fixture()
         class PhotoTelegram(Telegram):
             def __init__(self): super().__init__(); self.photos = []
-            def send_photo(self, chat, url, caption): self.photos.append((chat, url, caption)); return 84
+            def send_photo_upload(self, chat, url, caption): self.photos.append((chat, url, caption)); return 84
         telegram = PhotoTelegram()
-        with patch.object(rw, "plan_notifications", return_value={"queued": 0, "cancelled": 0, "failed": 0}), patch.object(rw, "room_photo", return_value="https://lifeos.zalewko.me/tma/campus-maps/pinned.png"):
+        with patch.object(rw, "plan_notifications", return_value={"queued": 0, "cancelled": 0, "failed": 0}), patch.object(rw, "room_photo_asset", return_value={"filename":"C1.3.319.png","bytes":b"\x89PNG\r\n\x1a\nsynthetic"}):
             result = rw.process_due_reminders(replace(SETTINGS, academic_notifications_enabled=True), db, telegram, now=NOW)
         self.assertEqual(result.sent, 1); self.assertEqual(telegram.calls, []); self.assertEqual(len(telegram.photos), 1)
         self.assertIn("10:00 (Asia/Almaty)", telegram.photos[0][2]); self.assertIn("C1.3.319", telegram.photos[0][2])
@@ -461,10 +461,10 @@ class AcademicReminderWorkerTest(unittest.TestCase):
         db = self.fixture()
         class PhotoTelegram(Telegram):
             def __init__(self): super().__init__(); self.photos = []
-            def send_photo(self, chat, url, caption):
+            def send_photo_upload(self, chat, url, caption):
                 self.photos.append((chat, url)); raise rw.TelegramDeliveryError("unknown", "telegram_transport_unknown")
         telegram = PhotoTelegram(); enabled = replace(SETTINGS, academic_notifications_enabled=True)
-        with patch.object(rw, "plan_notifications", return_value={"queued": 0, "cancelled": 0, "failed": 0}), patch.object(rw, "room_photo", return_value="https://lifeos.zalewko.me/tma/campus-maps/pinned.png"):
+        with patch.object(rw, "plan_notifications", return_value={"queued": 0, "cancelled": 0, "failed": 0}), patch.object(rw, "room_photo_asset", return_value={"filename":"C1.3.319.png","bytes":b"\x89PNG\r\n\x1a\nsynthetic"}):
             first = rw.process_due_reminders(enabled, db, telegram, now=NOW)
             rw.process_due_reminders(enabled, db, telegram, now=NOW)
         self.assertEqual(first.unknown, 1); self.assertEqual(len(telegram.photos), 1); self.assertEqual(telegram.calls, [])
@@ -472,9 +472,9 @@ class AcademicReminderWorkerTest(unittest.TestCase):
 
     def test_revocation_during_photo_preparation_is_fenced_before_send(self):
         db = self.fixture(); telegram = Telegram()
-        telegram.send_photo = lambda *args: self.fail("revoked preparation sent photo")
-        def revoked(*args): db.rows[0]["status"] = "cancelled"; return "https://lifeos.zalewko.me/tma/campus-maps/pinned.png"
-        with patch.object(rw, "plan_notifications", return_value={"queued": 0, "cancelled": 0, "failed": 0}), patch.object(rw, "room_photo", side_effect=revoked):
+        telegram.send_photo_upload = lambda *args: self.fail("revoked preparation sent photo")
+        def revoked(*args): db.rows[0]["status"] = "cancelled"; return {"filename":"C1.3.319.png","bytes":b"\x89PNG\r\n\x1a\nsynthetic"}
+        with patch.object(rw, "plan_notifications", return_value={"queued": 0, "cancelled": 0, "failed": 0}), patch.object(rw, "room_photo_asset", side_effect=revoked):
             result = rw.process_due_reminders(replace(SETTINGS, academic_notifications_enabled=True), db, telegram, now=NOW)
         self.assertEqual(result.sent, 0); self.assertEqual(telegram.calls, [])
 
@@ -492,6 +492,71 @@ class AcademicReminderWorkerTest(unittest.TestCase):
         with patch.object(rw, "plan_notifications", return_value={"queued": 0, "cancelled": 0, "failed": 0}):
             rw.process_due_reminders(replace(SETTINGS, academic_notifications_enabled=True), db, telegram, now=NOW)
         self.assertIn("16:00 (Asia/Almaty)", telegram.calls[0][1]); self.assertNotIn("Asia/Tokyo", telegram.calls[0][1])
+
+    def test_morning_album_preserves_all_exams_and_one_delivery_receipt(self):
+        db = self.fixture()
+        db.rows[0]["message"] = "Сегодня экзамены:\n10:00 Synthetic Networks — C1.3.323K\n14:00 Synthetic Systems — C1.2.233L\n16:00 Экзамен по вождению — Synthetic address, 8"
+        db.rows[0]["metadata_json"].update(academic_mode="morning", academic_exams=[
+            {"kind": "university_exam", "title": "Synthetic Networks", "room": "C1.3.323K", "location": "AITU, C1.3.323K"},
+            {"kind": "university_exam", "title": "Synthetic Systems", "room": "C1.2.233L", "location": "AITU, C1.2.233L"},
+            {"kind": "personal_exam", "title": "Экзамен по вождению", "room": None, "location": "Synthetic address, 8"}])
+        class AlbumTelegram(Telegram):
+            def __init__(self): super().__init__(); self.albums = []
+            def send_photo_upload(self, *args): raise AssertionError("album sent separately")
+            def send_media_group_upload(self, chat, urls, caption): self.albums.append((chat, urls, caption)); return 84
+        telegram = AlbumTelegram()
+        with patch.object(rw, "plan_notifications", return_value={"queued": 0, "cancelled": 0, "failed": 0}):
+            result = rw.process_due_reminders(replace(SETTINGS, academic_notifications_enabled=True), db, telegram, now=NOW)
+        self.assertEqual(result.sent, 1); self.assertEqual(telegram.calls, []); self.assertEqual(len(telegram.albums), 1)
+        _, urls, caption = telegram.albums[0]
+        self.assertEqual([asset["filename"] for asset in urls], ["C1.3.323K.png", "C1.2.233L.png"])
+        self.assertIn(db.rows[0]["message"], caption); self.assertIn("query=Synthetic%20address%2C%208", caption)
+        self.assertEqual(db.transitions[0][1:4], ("sent", "none", 84))
+
+    def test_hour_photo_keeps_friendly_saved_text_and_full_suffix(self):
+        db = self.fixture()
+        message = "Через час, в 10:00, у тебя файнал по Synthetic Systems в C1.2.233L. Удачи тебе!"
+        db.rows[0]["message"] = message
+        db.rows[0]["metadata_json"].update(academic_mode="hour", academic_exams=[{"kind": "university_exam", "room": "C1.2.233L", "location": "AITU, C1.2.233L"}])
+        class PhotoTelegram(Telegram):
+            def __init__(self): super().__init__(); self.photos = []
+            def send_photo_upload(self, chat, url, caption): self.photos.append((url, caption)); return 84
+        telegram = PhotoTelegram()
+        with patch.object(rw, "plan_notifications", return_value={"queued": 0, "cancelled": 0, "failed": 0}):
+            rw.process_due_reminders(replace(SETTINGS, academic_notifications_enabled=True), db, telegram, now=NOW)
+        self.assertEqual(len(telegram.photos), 1); self.assertEqual(telegram.photos[0][0]["filename"], "C1.2.233L.png")
+        self.assertIn(message, telegram.photos[0][1])
+
+    def test_missing_full_suffix_room_never_attaches_its_alias(self):
+        db = self.fixture(); telegram = Telegram()
+        telegram.send_photo_upload = lambda *args: self.fail("319P substituted for319")
+        with patch.object(rw, "plan_notifications", return_value={"queued": 0, "cancelled": 0, "failed": 0}):
+            rw.process_due_reminders(replace(SETTINGS, academic_notifications_enabled=True), db, telegram, now=NOW)
+        self.assertEqual(len(telegram.calls), 1); self.assertIn("C1.3.319", telegram.calls[0][1])
+
+    def test_oversized_photo_caption_keeps_complete_text_without_partial_sends(self):
+        db = self.fixture()
+        db.rows[0]["message"] = "Все экзамены и подробности: " + "x" * 1100
+        db.rows[0]["metadata_json"].update(academic_exams=[{"kind": "university_exam", "room": "C1.3.323K", "location": "AITU, C1.3.323K"}])
+        telegram = Telegram(); telegram.send_photo_upload = lambda *args: self.fail("oversized caption sent")
+        with patch.object(rw, "plan_notifications", return_value={"queued": 0, "cancelled": 0, "failed": 0}):
+            rw.process_due_reminders(replace(SETTINGS, academic_notifications_enabled=True), db, telegram, now=NOW)
+        self.assertEqual(len(telegram.calls), 1); self.assertIn(db.rows[0]["message"], telegram.calls[0][1])
+
+    def test_album_timeout_never_falls_back_to_a_second_send(self):
+        db = self.fixture()
+        db.rows[0]["metadata_json"].update(academic_mode="morning", academic_exams=[{"kind": "university_exam", "room": room, "location": "AITU, " + room} for room in ["C1.3.323K", "C1.2.233L"]])
+        class AlbumTelegram(Telegram):
+            def __init__(self): super().__init__(); self.albums = 0
+            def send_photo_upload(self, *args): raise AssertionError("album split")
+            def send_media_group_upload(self, *args):
+                self.albums += 1
+                raise rw.TelegramDeliveryError("unknown", "telegram_transport_unknown")
+        telegram = AlbumTelegram()
+        with patch.object(rw, "plan_notifications", return_value={"queued": 0, "cancelled": 0, "failed": 0}):
+            result = rw.process_due_reminders(replace(SETTINGS, academic_notifications_enabled=True), db, telegram, now=NOW)
+            rw.process_due_reminders(replace(SETTINGS, academic_notifications_enabled=True), db, telegram, now=NOW)
+        self.assertEqual((result.unknown, telegram.albums), (1, 1)); self.assertEqual(telegram.calls, [])
 
 
 if __name__ == "__main__":

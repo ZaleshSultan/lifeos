@@ -49,6 +49,8 @@ apps/*/.kotlin/
 # Secrets
 secrets/
 !secrets/.gitignore
+agata-grant.json
+agata-client-token
 
 # Vitest
 .vitest-cache/

@@ -174,6 +174,10 @@ describe("dated Telegram study schedule", () => {
                   url: "https://example.org/tma?screen=study&studyTab=grades",
                 },
               }),
+              {
+                text: "Итоги курсов",
+                web_app: { url: "https://example.org/tma?screen=study&studyTab=reports" },
+              },
             ],
           ],
         },

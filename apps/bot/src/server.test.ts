@@ -2407,6 +2407,29 @@ describe("bot server", () => {
     expect(response.status).toBe(401);
   });
 
+  it("protects course reports even with local developer access enabled", async () => {
+    const store = tmaStore();
+    store.resolveTelegramUser = async () => activeTelegramUser();
+    const server = createBotServer({
+      store,
+      config: { telegramBotToken: "fixture-token", allowUnsafeTmaDevAuth: true },
+    });
+    servers.push(server);
+    const port = await listen(server);
+    const url = `http://127.0.0.1:${port}/api/tma/study/course-reports`;
+    const anonymous = await fetch(url);
+    expect(anonymous.status).toBe(401);
+    expect(anonymous.headers.get("cache-control")).toContain("no-store");
+
+    const headers = { "x-telegram-init-data": signedInitData("fixture-token", 30) };
+    const authenticated = await fetch(url, { method: "POST", headers });
+    expect(authenticated.status).toBe(405);
+    await expect(authenticated.json()).resolves.toEqual({ error: "method_not_allowed" });
+    const unknown = await fetch(url + "/invalid", { headers });
+    expect(unknown.status).toBe(404);
+    expect(unknown.headers.get("cache-control")).toContain("no-store");
+  });
+
   it("accepts valid Telegram initData for TMA requests", async () => {
     const store = tmaStore();
     store.resolveTelegramUser = async () => activeTelegramUser();

@@ -28,7 +28,7 @@ describe("AGATA proposed draft-only v1 contract", () => {
       enabled: false,
       connected: false,
       operations: [],
-      personalDataApi: "not_implemented",
+      personalDataApi: "separate_scoped_read_api",
       outboundAnalysis: "disabled",
       writesAllowed: false,
       credentialsShared: false,

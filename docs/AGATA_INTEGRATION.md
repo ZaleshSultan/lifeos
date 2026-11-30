@@ -1,5 +1,14 @@
 # Optional AGATA boundary
 
+## Read API added on the Telegram integration branch
+
+The following phase 2 audit describes the upstream snapshot. This branch adds
+an independent, server-to-server, owner-scoped consumer API under
+`/api/agata/v1/`. Its provisioning, data sources and revocation procedure are
+in [AGATA read API](AGATA_READ_API.md). Deployment and authorization are
+operator steps. Outbound AI analysis remains disabled. The TMA capability
+projection now reports `personalDataApi: "separate_scoped_read_api"`.
+
 The disabled versioned boundary, documentation and end-to-end mock acceptance for Issue [#25](https://github.com/ZaleshSultan/lifeos/issues/25) are **COMPLETE**. External AGATA analysis and personal-data access remain **BLOCKED** until a real service, account authorization and authenticated transport are verified. Deterministic LifeOS and its existing optional Gemini/OpenRouter workflows remain independent.
 
 ## Audited implementation

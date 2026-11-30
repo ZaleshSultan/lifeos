@@ -1,4 +1,4 @@
-import { Menu, RefreshCw } from "lucide-react";
+import { ChevronRight, Menu, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ApiError } from "../api/client";
 import {
@@ -10,6 +10,7 @@ import {
 import { ErrorPanel, LoadingPanel } from "../components/AsyncState";
 import { StudyCalculator } from "../components/study/StudyCalculator";
 import { StudyCampusMap } from "../components/study/StudyCampusMap";
+import { CourseReportsScreen } from "./CourseReportsScreen";
 import { StudyGrades } from "../components/study/StudyGrades";
 import { StudySchedule } from "../components/study/StudySchedule";
 import { StudySyllabi } from "../components/study/StudySyllabi";
@@ -54,11 +55,7 @@ function initialStudyTab(): StudyTabId {
     : "grades";
 }
 
-export function StudyScreen({
-  onOpenLms,
-  onDirtyChange,
-  embeddedCalculator,
-}: {
+interface StudyScreenProps {
   onOpenLms: () => void;
   onDirtyChange?: (dirty: boolean) => void;
   embeddedCalculator?: {
@@ -66,6 +63,37 @@ export function StudyScreen({
     courseId?: string;
     onCourseChange: (courseId: string) => void;
   };
+}
+
+export function StudyScreen(props: StudyScreenProps) {
+  const [showReports, setShowReports] = useState(
+    () =>
+      !props.embeddedCalculator &&
+      new URLSearchParams(window.location.search).get("studyTab") === "reports",
+  );
+  function openReports(open: boolean) {
+    const url = new URL(window.location.href);
+    url.searchParams.set("screen", "study");
+    url.searchParams.set("studyTab", open ? "reports" : "grades");
+    url.searchParams.delete("moodleCourseId");
+    window.history.replaceState(null, "", url);
+    setShowReports(open);
+    window.scrollTo({ top: 0 });
+  }
+  if (!props.embeddedCalculator && showReports)
+    return <CourseReportsScreen onBack={() => openReports(false)} />;
+  return (
+    <StudyWorkspaceScreen {...props} onOpenReports={() => openReports(true)} />
+  );
+}
+
+function StudyWorkspaceScreen({
+  onOpenLms,
+  onDirtyChange,
+  onOpenReports,
+  embeddedCalculator,
+}: StudyScreenProps & {
+  onOpenReports: () => void;
 }) {
   const query = useStudyQuery({
     initialData: embeddedCalculator?.initial,
@@ -80,6 +108,15 @@ export function StudyScreen({
   );
   const [openedWork, setOpenedWork] = useState(tab === "work");
   const [academicDirty, setAcademicDirty] = useState(false);
+  const reportButton = (
+    <button
+      type="button"
+      onClick={onOpenReports}
+      className="flex min-h-12 w-full items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.04] px-4 text-left text-sm font-semibold text-white"
+    >
+      Итоги по предметам <ChevronRight aria-hidden="true" size={18} />
+    </button>
+  );
   function selectStudyTab(next: StudyTabId) {
     if (
       next !== tab &&
@@ -157,6 +194,7 @@ export function StudyScreen({
     return (
       <div className="min-w-0 space-y-4">
         <StudyLmsOverview key="lms-overview" onOpenConnection={onOpenLms} />
+        {!embeddedCalculator && reportButton}
         <ErrorPanel
           title="Не удалось загрузить учёбу"
           detail="Проверь подключение и попробуй ещё раз."
@@ -205,15 +243,18 @@ export function StudyScreen({
                 className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
                 aria-label="Разделы учёбы"
                 value={tab}
-                onChange={(event) =>
-                  selectStudyTab(event.target.value as StudyTabId)
-                }
+                onChange={(event) => {
+                  if (event.target.value === "reports") {
+                    if (selectStudyTab("grades")) onOpenReports();
+                  } else selectStudyTab(event.target.value as StudyTabId);
+                }}
               >
                 {tabs.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.label}
                   </option>
                 ))}
+                <option value="reports">Итоги по предметам</option>
               </select>
             </label>
             <button
@@ -290,7 +331,10 @@ export function StudyScreen({
           />
         ) : null}
         {tab === "grades" ? (
-          <StudyGrades records={data.records} courses={data.courses} />
+          <>
+            {reportButton}
+            <StudyGrades records={data.records} courses={data.courses} />
+          </>
         ) : null}
         {tab === "syllabi" ? (
           <StudySyllabi courses={data.courses} initialCourseId={courseId} />

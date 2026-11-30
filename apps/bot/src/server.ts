@@ -1,5 +1,7 @@
 import { handleCreatorRoute } from "./creator-routes.js";
 import { handleAgataRoute } from "./agata-routes.js";
+import { handleAgataRead } from "./agata-read.js";
+import type { CourseReportReader } from "./agata-course-reports.js";
 import { createMealVisionService, handleNutritionRoute, type MealVisionService } from "./nutrition-routes.js";
 import { governedOpenRouterFetch, type AiGovernor } from "./ai-governor.js";
 import { handleAiModelRouterRoute } from "./ai-model-router-routes.js";
@@ -9,6 +11,7 @@ import { CaptureService, readCaptureConfig } from "./capture-service.js";
 import { TelegramHttpClient } from "./telegram/client.js";
 import { handleCaptureRoute } from "./capture-routes.js";
 import { handleAcademicConciergeRoute } from "./academic-concierge-routes.js";
+import { courseReportsPath, courseReportResponse } from "./course-report-routes.js";
 import { createCaptureTelegramPort } from "./capture-telegram-adapter.js";
 import { CaptureTelegramIngestError, type CaptureTelegramPort } from "./telegram/capture.js";
 import { isMealPhotoMessage } from "./telegram/meal-photo.js";
@@ -123,6 +126,7 @@ interface TmaSessionStatus {
 }
 
 export interface BotServerOptions {
+  readCourseReports?: CourseReportReader;
   voice?: LocalVoiceService;
   captures?: CaptureService;
   capture?: CaptureTelegramPort;
@@ -138,6 +142,7 @@ export interface BotServerOptions {
     Pick<
       BotConfig,
       | "nodeEnv"
+      | "agataGrantFile"
       | "voice"
       | "corsAllowedOrigins"
       | "telegramWebhookPath"
@@ -190,6 +195,8 @@ interface HealthResponse {
 }
 
 interface ResolvedBotServerOptions {
+  readCourseReports?: CourseReportReader;
+  agataGrantFile?: string;
   voice: LocalVoiceService;
   academicNotificationsEnabled: boolean;
   captures?: CaptureService;
@@ -417,7 +424,20 @@ async function writeStaticFile(
     "content-length": fileStats.size,
   };
 
-  if (extension === ".html") {
+  // OAuth query parameters are consumed in the branded page and posted to a
+  // fixed backend. HTTP caches must never retain these callback responses.
+  const page = basename(filePath);
+  const socialForm = /^social-(?:connect|return-(?:youtube|instagram|tiktok))\.html$/.test(page);
+  if (socialForm || page === "social-privacy.html") {
+    headers["cache-control"] = "private, no-store, max-age=0";
+    headers["cdn-cache-control"] = "no-store";
+    headers["referrer-policy"] = socialForm ? "strict-origin" : "no-referrer";
+    headers["x-content-type-options"] = "nosniff";
+    headers["x-frame-options"] = "DENY";
+    headers["content-security-policy"] = socialForm
+      ? `default-src 'none'; base-uri 'none'; object-src 'none'; style-src 'sha256-x9Od6ba+6BB2yXgRwAiUdNzsHLxgqHR0xWdewdr/qkI='; script-src 'sha256-KwDjH3wmt0upiPg0dAH8FI7suijlEJvU5MyIj4SgkdE='; form-action https://xmnwwkpzvuffbxfmwquq.supabase.co https://accounts.google.com${page === "social-connect.html" ? " https://www.facebook.com" : ""} https://www.instagram.com https://api.instagram.com https://www.tiktok.com; frame-ancestors 'none'`
+      : "default-src 'none'; base-uri 'none'; object-src 'none'; style-src 'sha256-x9Od6ba+6BB2yXgRwAiUdNzsHLxgqHR0xWdewdr/qkI='; form-action 'none'; frame-ancestors 'none'";
+  } else if (extension === ".html") {
     headers["cache-control"] = "no-cache";
   } else if (immutable) {
     headers["cache-control"] = "public, max-age=31536000, immutable";
@@ -2282,6 +2302,8 @@ async function handleRequest(
 
   if (handleApiCors(request, response, requestUrl.pathname, options.corsAllowedOrigins)) return;
 
+  if (await handleAgataRead(request, response, requestUrl, options.store, options.agataGrantFile, writeJson, options.readCourseReports, readJsonBody)) return;
+
   if (await handleTmaStaticRequest(request, response, requestUrl, options)) {
     return;
   }
@@ -2500,9 +2522,11 @@ async function handleRequest(
     const lmsRoute = requestUrl.pathname.startsWith("/api/tma/lms/");
     const captureRoute = requestUrl.pathname === "/api/tma/captures" || requestUrl.pathname.startsWith("/api/tma/captures/");
     const academicRoute = requestUrl.pathname === "/api/tma/study/concierge" || requestUrl.pathname.startsWith("/api/tma/study/concierge/");
-    if (lmsRoute || captureRoute || academicRoute) response.setHeader("Cache-Control", "no-store");
+    const reportRoute = requestUrl.pathname === courseReportsPath || requestUrl.pathname.startsWith(courseReportsPath + "/");
+    if (lmsRoute || captureRoute || academicRoute || reportRoute) response.setHeader("Cache-Control", "no-store");
     const safeLmsRead = request.method === "GET" && ["/api/tma/lms/work", "/api/tma/lms/connection"].includes(requestUrl.pathname);
-    const auth = await resolveTmaUser(request, options, lmsRoute && (!safeLmsRead || request.headers.authorization === undefined));
+    const auth = await resolveTmaUser(request, options, (lmsRoute && (!safeLmsRead || request.headers.authorization === undefined))
+      || (reportRoute && request.headers.authorization === undefined));
 
     if (!auth.ok) {
       writeJson(response, auth.statusCode, {
@@ -2520,6 +2544,11 @@ async function handleRequest(
       return;
     }
 
+    if (reportRoute) {
+      const result = await courseReportResponse(request.method,requestUrl,auth.user);
+      writeJson(response,result.status,result.body);
+      return;
+    }
     if (await handleCaptureRoute({request,response,url:requestUrl,user:auth.user,captures:options.captures,readJsonBody,writeJson})) return;
     if (await handleAcademicConciergeRoute({request,response,url:requestUrl,user:auth.user,academic:store.academicConcierge,deliveryEnabled:options.academicNotificationsEnabled,readJsonBody,writeJson})) return;
     if (await handleAiModelRouterRoute({request,response,url:requestUrl,userId:auth.user.userId,router:options.aiRouter,readJsonBody,writeJson})) return;
@@ -3715,6 +3744,8 @@ export function createBotServer(options: BotServerOptions = {}): Server {
   const capture = options.capture ?? (captures?.capabilities().enabled && options.store
     ? createCaptureTelegramPort(captures, options.store) : undefined);
   const resolvedOptions: ResolvedBotServerOptions = {
+    readCourseReports: options.readCourseReports,
+    agataGrantFile: options.config?.agataGrantFile,
     voice: options.voice ?? new LocalVoiceService(options.config?.voice ?? readLocalVoiceConfig({})),
     academicNotificationsEnabled: options.config?.academicNotificationsEnabled ?? false,
     captures,

@@ -30,7 +30,7 @@ from common.notification_time import (
     next_quiet_end as quiet_end,
     quiet_hour_deferral_at,
 )
-from common.academic_notifications import plan_notifications, room_photo, photo_caption
+from common.academic_notifications import plan_notifications, room_photo_asset, notification_items, complete_message
 
 JsonObject = dict[str, Any]
 
@@ -578,8 +578,7 @@ def process_due_reminders(
         if is_academic and not settings.academic_notifications_enabled:
             finish(reminder, "cancelled", "academic_operator_disabled")
             continue
-        photo_url = None
-        caption = None
+        photo_assets = []
         try:
             profile = supabase.resolve_reminder_recipient(reminder)
             if not profile:
@@ -611,10 +610,18 @@ def process_due_reminders(
             text = format_telegram_message(
                 reminder, context, recipient_settings.local_timezone
             )
-            if is_academic and callable(getattr(telegram, "send_photo", None)):
-                photo_url = room_photo(academic_metadata.get("academic_room"), academic_metadata.get("academic_concierge_kind"))
-                if photo_url:
-                    caption = photo_caption(academic_metadata, "Asia/Almaty", local_time_label)
+            if is_academic:
+                text = complete_message(text, academic_metadata)
+                if callable(getattr(telegram, "send_photo_upload", None)):
+                    for item in notification_items(academic_metadata):
+                        photo = room_photo_asset(item.get("room"), item.get("kind"))
+                        if photo:
+                            photo_assets.append(photo)
+                # Keep the full saved message. Oversized captions or unsupported
+                # albums use one text request before any external send begins.
+                if (len(text.encode("utf-16-le")) > 2048 or len(photo_assets) > 10
+                        or len(photo_assets) > 1 and not callable(getattr(telegram, "send_media_group_upload", None))):
+                    photo_assets = []
         except Exception:
             summary.send_failed += 1
             finish(reminder, "retry", "preparation_failed")
@@ -637,7 +644,12 @@ def process_due_reminders(
             reminder.get("failure_count", 0),
         )
         try:
-            message_id = telegram.send_photo(recipient, photo_url, caption) if photo_url else telegram.send_message(recipient, text)
+            if len(photo_assets) > 1:
+                message_id = telegram.send_media_group_upload(recipient, photo_assets, text)
+            elif photo_assets:
+                message_id = telegram.send_photo_upload(recipient, photo_assets[0], text)
+            else:
+                message_id = telegram.send_message(recipient, text)
         except TelegramDeliveryError as exc:
             summary.send_failed += 1
             summary.unknown += int(exc.outcome == "unknown")
