@@ -13,7 +13,7 @@ export default async function CreatorPage() {
       <PageHeader
         kicker="Документальный проект"
         title="Creator"
-        summary="Планы и реальные записи о кадрах. Внешняя аналитика и creator-почта требуют отдельного разрешения."
+        summary="Исследуй темы для фильма и добавляй замыслы к своим кадрам и раскадровкам IDEAL HUMAN."
       />
       <CreatorWorkspace capabilities={capabilities} days={days} />
     </>

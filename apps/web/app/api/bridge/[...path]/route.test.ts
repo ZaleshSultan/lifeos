@@ -41,6 +41,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe("private same-origin web bridge", () => {
+  it("keeps recognized creator error codes without forwarding diagnostics", async () => {
+    const path = "creator/research";
+    for (const [code, expected] of [
+      ["provider_auth", "provider_auth"],
+      ["upstream_internal_error", "backend_unavailable"],
+    ]) {
+      fetchMock.mockResolvedValueOnce(Response.json({ error: code, message: "private details" }, { status: 502 }));
+      const result = await POST(request(path, "POST", {
+        cookie: "owner-fixture", origin, body: JSON.stringify({ kind: "ideas", query: "training" }),
+      }), context(path));
+      expect(result.status).toBe(502);
+      expect(await result.json()).toEqual({ error: expected });
+    }
+  });
   it("reads and generates only the authenticated owner's monthly report", async () => {
     const path = "monthly-review";
     const cookie = "owner-fixture";

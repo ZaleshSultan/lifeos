@@ -21,6 +21,8 @@ jobs:
       - run: pnpm test
       - run: bash scripts/test-selfhost-deployment.sh
       - run: bash scripts/test-ideal-human-migration.sh
+      - name: Verify creator research accounting on isolated PostgreSQL
+        run: PATH="$(pg_config --bindir):$PATH" python3 scripts/test-creator-research-migration.py
       - run: bash scripts/test-ai-budget-migration.sh
       - run: bash scripts/test-ai-router-migrations.sh
       - run: bash scripts/test-ai-provider-quotas.sh

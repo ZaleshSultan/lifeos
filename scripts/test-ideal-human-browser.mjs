@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile, mkdir } from "node:fs/promises";
-import { resolve, extname } from "node:path";
+import { resolve, extname, sep } from "node:path";
+import { creatorCapabilities } from "../packages/core/src/creator.ts";
 import {
   clearIdealHumanReflection,
   emptyIdealHumanDay,
@@ -30,7 +31,7 @@ const server = createServer(async (req, res) => {
       root,
       pathname.replace(/^\/tma\/?/, "") || "index.html",
     );
-    if (!file.startsWith(root + "/")) throw new Error("Invalid asset");
+    if (!file.startsWith(root + sep)) throw new Error("Invalid asset");
     const body = await readFile(file);
     res.setHeader(
       "Content-Type",
@@ -85,6 +86,7 @@ async function fixture(width, options = {}) {
     failLoad = !!options.failLoad,
     hold = null;
   const errors = [];
+  const researchCalls = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
@@ -191,7 +193,31 @@ async function fixture(width, options = {}) {
         reason: "vision_not_configured",
         retainsPhotos: false,
       };
-    else if (url.pathname === "/api/tma/ideal-human/reflection/clear") {
+    else if (url.pathname === "/api/tma/creator/capabilities")
+      data = creatorCapabilities({
+        state: "configured",
+        dailyLimit: 10,
+        creditsPerRequest: 5,
+      });
+    else if (url.pathname === "/api/tma/creator/research") {
+      assert.equal(route.request().method(), "POST");
+      const input = route.request().postDataJSON();
+      researchCalls.push(input);
+      data = {
+        ...input,
+        source: "vidiq_public",
+        cached: false,
+        creditsUsed: null,
+        fetchedAt: "2026-11-03T02:00:00Z",
+        expiresAt: "2026-11-03T08:00:00Z",
+        items: [
+          {
+            title: "Публичный пример из теста",
+            url: "https://www.youtube.com/watch?v=example1234",
+          },
+        ],
+      };
+    } else if (url.pathname === "/api/tma/ideal-human/reflection/clear") {
       clears++;
       const input = route.request().postDataJSON();
       const current = days.get(input.date);
@@ -358,6 +384,7 @@ async function fixture(width, options = {}) {
     context,
     days,
     errors,
+    researchCalls,
     saves: () => saves,
     clears: () => clears,
     failSave: (v) => (failSave = v),
@@ -380,7 +407,7 @@ async function openDetails(page, title) {
   )
     await summary.click();
 }
-try {
+async function journalScenarios() {
   for (const width of [320, 390]) {
     const f = await fixture(width),
       { page } = f;
@@ -824,6 +851,93 @@ try {
     },
   );
   await failure.context.close();
+}
+
+try {
+  await scenario(
+    "320px public research to the saved IDEAL HUMAN storyboard",
+    async () => {
+      const f = await fixture(320);
+      const date = "2026-11-03";
+      f.days.set(date, {
+        ...emptyIdealHumanDay(date),
+        revision: 1,
+        storyboard: "Ранее сохранённый кадр",
+        notes: "Private journal entry",
+        footage: [
+          {
+            id: "footage-1",
+            label: "Кампус утром",
+            kind: "b_roll",
+            capturedAt: null,
+            filename: "",
+            location: "",
+            notes: "",
+            backupStatus: "not_backed_up",
+            editingStatus: "not_started",
+            storyBeat: "",
+          },
+        ],
+      });
+      const { page } = f;
+      await page.goto(origin + "/tma/?screen=ideal-human");
+      await page.getByLabel("Утренний вес, кг", { exact: true }).waitFor();
+      await openDetails(page, "Документальный фильм");
+      await openDetails(page, "Исследование vidIQ");
+      await page.getByLabel("Вид исследования").selectOption("ideas");
+      await page.getByLabel("Тема или ниша").fill("учёба");
+      assert.deepEqual(f.researchCalls, []);
+      await page.getByRole("button", { name: /Искать в vidIQ/ }).click();
+      await page.getByRole("button", { name: "Взять в план" }).click();
+      assert.deepEqual(f.researchCalls, [{ kind: "ideas", query: "учёба" }]);
+      await page.getByText(/расход кредитов неизвестен/).waitFor();
+      await page
+        .getByLabel("Замысел для съёмки")
+        .fill("Снять свой путь на первую пару");
+      await page
+        .getByLabel("Кадр из каталога этого дня")
+        .selectOption("footage-1");
+      const add = page.getByRole("button", { name: "Добавить в черновик" });
+      await add.click();
+      await add.click();
+      await page.getByText("Этот замысел уже в раскадровке.").waitFor();
+      assert.equal(f.saves(), 0);
+      await page
+        .getByRole("button", { name: "Сохранить день", exact: true })
+        .click();
+      await page
+        .getByText(/Сохранено/)
+        .first()
+        .waitFor();
+      const saved = f.days.get(date);
+      assert.equal(
+        (saved.storyboard.match(/Снять свой путь/g) || []).length,
+        1,
+      );
+      assert.ok(saved.storyboard.startsWith("Ранее сохранённый кадр"));
+      assert.match(
+        saved.storyboard,
+        /Источник: vidIQ.*Публичный пример из теста/,
+      );
+      assert.equal(saved.notes, "Private journal entry");
+      assert.match(saved.storyboard, /Мой кадр из каталога: Кампус утром/);
+      assert.equal(saved.footage[0].label, "Кампус утром");
+      assert.equal(saved.footageCaptured, null);
+      await page.reload();
+      await page.getByLabel("Утренний вес, кг", { exact: true }).waitFor();
+      await openDetails(page, "Документальный фильм");
+      assert.equal(
+        await page
+          .getByLabel("План истории / раскадровка (черновик)")
+          .inputValue(),
+        saved.storyboard,
+      );
+      await noOverflow(page);
+      assert.deepEqual(f.errors, []);
+      await f.context.close();
+    },
+  );
+  if (!process.argv.includes("--creator-only")) await journalScenarios();
   console.log(
     `Ideal Human browser: ${passed} scenarios passed; mocked local APIs, production artifact.`,
   );

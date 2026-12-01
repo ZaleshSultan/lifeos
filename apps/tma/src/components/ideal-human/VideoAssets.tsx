@@ -1,3 +1,6 @@
+import { useState } from "react";
+import { CreatorResearch } from "../creator/CreatorResearch";
+import { appendStoryboard } from "../creator/storyboard";
 import type {
   IdealHumanDay,
   IdealHumanFootage,
@@ -19,6 +22,7 @@ export function VideoAssets({
   change: ChangeDay;
 }) {
   const entries = day.footage ?? [];
+  const [researchOpened, setResearchOpened] = useState(false);
   const update = (index: number, patch: Partial<IdealHumanFootage>) =>
     change(
       "footage",
@@ -179,6 +183,34 @@ export function VideoAssets({
         maxLength={4000}
         onChange={(value) => change("storyboard", value)}
       />
+      <details
+        onToggle={(event) => {
+          if (event.currentTarget.open) setResearchOpened(true);
+        }}
+      >
+        <summary className="min-h-11 cursor-pointer text-sm font-semibold text-cyan-200">
+          Исследование vidIQ
+        </summary>
+        {researchOpened && (
+          <CreatorResearch
+            key={day.date}
+            footage={entries}
+            destination={
+              <p className="text-xs text-zinc-400">
+                Раскадровка IDEAL HUMAN · {day.date}
+              </p>
+            }
+            actionLabel="Добавить в черновик"
+            onPlan={(entry) => {
+              const current = day.storyboard ?? "";
+              const next = appendStoryboard(current, entry);
+              if (next === current) return "Этот замысел уже в раскадровке.";
+              change("storyboard", next);
+              return "Добавлено в черновик. Нажми «Сохранить день», чтобы записать его в дневник.";
+            }}
+          />
+        )}
+      </details>
       <p className="text-xs text-zinc-400">
         Каталог и раскадровка включаются в полный JSON-экспорт дневника для
         подготовки монтажа в DaVinci Resolve.

@@ -1,3 +1,4 @@
+import { parseCreatorResearchInput } from "../../../packages/core/src/creator";
 import {
   financeMutationBodyError,
   financeResources,
@@ -8,6 +9,14 @@ import {
 } from "./study-bridge-policy";
 
 export function bridgeMutationBodyError(path: string, payload: unknown) {
+  if (path === "creator/research") {
+    try {
+      parseCreatorResearchInput(payload);
+      return null;
+    } catch {
+      return "invalid_creator_research";
+    }
+  }
   if (path === "monthly-review") {
     return payload !== null &&
       typeof payload === "object" &&
@@ -84,6 +93,7 @@ const resources: Array<{ pattern: RegExp; methods: readonly string[] }> = [
   { pattern: /^reminders\/[a-zA-Z0-9_-]{1,80}$/, methods: ["DELETE"] },
   { pattern: /^hydration\/[a-zA-Z0-9_-]{1,80}\/undo$/, methods: ["POST"] },
   { pattern: /^creator\/capabilities$/, methods: ["GET"] },
+  { pattern: /^creator\/research$/, methods: ["POST"] },
   { pattern: /^nutrition\/capabilities$/, methods: ["GET"] },
   { pattern: /^nutrition\/drafts\/[0-9a-f-]{36}$/, methods: ["GET"] },
   { pattern: /^nutrition\/analyze$/, methods: ["POST"] },
@@ -120,7 +130,8 @@ export function bridgeQuery(
     search.size > 0
   )
     return null;
-  if (path === "monthly-review" && search.size > 0) return null;
+  if ((path === "monthly-review" || path?.startsWith("creator/")) && search.size > 0)
+    return null;
   const entries = [...search.entries()];
   if (
     entries.some(
