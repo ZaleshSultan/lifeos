@@ -1,4 +1,5 @@
 import { handleCreatorRoute } from "./creator-routes.js";
+import type { CreatorResearchService } from "./creator-research.js";
 import { handleAgataRoute } from "./agata-routes.js";
 import { handleAgataRead } from "./agata-read.js";
 import type { CourseReportReader } from "./agata-course-reports.js";
@@ -127,6 +128,7 @@ interface TmaSessionStatus {
 }
 
 export interface BotServerOptions {
+  creatorResearch?: CreatorResearchService;
   readCourseReports?: CourseReportReader;
   voice?: LocalVoiceService;
   captures?: CaptureService;
@@ -196,6 +198,7 @@ interface HealthResponse {
 }
 
 interface ResolvedBotServerOptions {
+  creatorResearch?: CreatorResearchService;
   readCourseReports?: CourseReportReader;
   agataGrantFile?: string;
   voice: LocalVoiceService;
@@ -3485,7 +3488,7 @@ async function handleRequest(
       options.aiGovernor?.shutdown();writeJson(response,200,tmaData({stopped:true}));return;
     }
     if (handleAgataRoute({request,response,url:requestUrl,writeJson})) return;
-    if (await handleCreatorRoute({request,response,pathname:requestUrl.pathname,writeJson})) return;
+    if (await handleCreatorRoute({request,response,pathname:requestUrl.pathname,userId:auth.user.userId,service:options.creatorResearch,readJsonBody,writeJson})) return;
     if (await handleNutritionRoute({request,response,pathname:requestUrl.pathname,userId:auth.user.userId,service:options.mealVision,readJsonBody,writeJson})) return;
     if (await handleDailyLifeRoute({request,response,url:requestUrl,user:auth.user,store,readJsonBody,writeJson})) return;
 
@@ -3730,6 +3733,7 @@ export function createBotServer(options: BotServerOptions = {}): Server {
   const capture = options.capture ?? (captures?.capabilities().enabled && options.store
     ? createCaptureTelegramPort(captures, options.store) : undefined);
   const resolvedOptions: ResolvedBotServerOptions = {
+    creatorResearch: options.creatorResearch,
     readCourseReports: options.readCourseReports,
     agataGrantFile: options.config?.agataGrantFile,
     voice: options.voice ?? new LocalVoiceService(options.config?.voice ?? readLocalVoiceConfig({})),

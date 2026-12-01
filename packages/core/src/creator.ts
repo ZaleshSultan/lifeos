@@ -1,6 +1,38 @@
-/** Creator integrations remain disabled until a separately authorized account grant is verified. */
+export const CREATOR_RESEARCH_CREDITS = 5;
+export type CreatorResearchKind =
+  | "trends"
+  | "keywords"
+  | "competitors"
+  | "ideas";
+export interface CreatorResearchInput {
+  kind: CreatorResearchKind;
+  query: string;
+}
+export interface CreatorResearchItem {
+  title: string;
+  presentation?: "report_excerpt";
+  detail?: string;
+  url?: string;
+  metrics?: Array<{ label: string; value: number; unit?: string }>;
+}
+export interface CreatorResearchResult extends CreatorResearchInput {
+  source: "vidiq_public";
+  fetchedAt: string;
+  expiresAt: string;
+  cached: boolean;
+  items: CreatorResearchItem[];
+  /** Credits reported for this request. A missing provider receipt stays unknown. */
+  creditsUsed: number | null;
+}
+
+/** Public research and owner-authorized YouTube reporting have separate access boundaries. */
 export interface CreatorCapabilities {
   version: 1;
+  vidiq: {
+    state: "configured" | "not_configured";
+    creditsPerRequest: number;
+    dailyLimit: number;
+  };
   youtube: {
     enabled: false;
     connected: false;
@@ -18,9 +50,16 @@ export interface CreatorCapabilities {
   };
   availableLocalActions: readonly ["documentary_plan", "reply_question_draft"];
 }
-export function creatorCapabilities(): CreatorCapabilities {
+export function creatorCapabilities(
+  vidiq: CreatorCapabilities["vidiq"] = {
+    state: "not_configured",
+    creditsPerRequest: CREATOR_RESEARCH_CREDITS,
+    dailyLimit: 0,
+  },
+): CreatorCapabilities {
   return {
     version: 1,
+    vidiq,
     youtube: {
       enabled: false,
       connected: false,
@@ -43,6 +82,28 @@ export function creatorCapabilities(): CreatorCapabilities {
   };
 }
 export class CreatorInputError extends Error {}
+export function parseCreatorResearchInput(
+  value: unknown,
+): CreatorResearchInput {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new CreatorInputError("Invalid research input");
+  const input = value as Record<string, unknown>;
+  if (
+    Object.keys(input).some((key) => key !== "kind" && key !== "query") ||
+    (input.kind !== "keywords" &&
+      input.kind !== "trends" &&
+      input.kind !== "competitors" &&
+      input.kind !== "ideas") ||
+    typeof input.query !== "string" ||
+    input.query.length > 512 ||
+    /[\u0000-\u001f\u007f-\u009f]/u.test(input.query)
+  )
+    throw new CreatorInputError("Invalid research input");
+  const query = input.query.normalize("NFKC").trim().replace(/\s+/gu, " ");
+  if (!query || query.length > 120)
+    throw new CreatorInputError("Invalid research query");
+  return { kind: input.kind, query };
+}
 /** This only prepares local, editable questions. It never reads an inbox or sends a message. */
 export function draftSponsorshipQuestions(input: unknown): {
   subject: string;

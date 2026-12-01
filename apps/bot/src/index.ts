@@ -1,4 +1,9 @@
-import { createAiBudgetStore, createAiRouterSettingsStore } from "@lifeos/db";
+import {
+  createAiBudgetStore,
+  createAiRouterSettingsStore,
+  createCreatorResearchStore,
+} from "@lifeos/db";
+import { createCreatorResearchService } from "./creator-research.js";
 import { createAiModelRouter } from "./ai-model-router.js";
 import { createAiGovernor } from "./ai-governor.js";
 import { loadBotConfig } from "./config.js";
@@ -25,6 +30,11 @@ const aiRouter = createAiModelRouter({
     : undefined,
 });
 const server = createBotServer({
+  creatorResearch: createCreatorResearchService({
+    store: dependencies.supabase
+      ? createCreatorResearchStore(dependencies.supabase)
+      : undefined,
+  }),
   version:
     releaseSha && /^[a-f0-9]{40}$/i.test(releaseSha) ? releaseSha : undefined,
   aiGovernor,

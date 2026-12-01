@@ -12,6 +12,15 @@ import {
 } from "../../../../lib/web-auth";
 
 export const dynamic = "force-dynamic";
+const creatorServiceErrors = new Set([
+  "vidiq_not_configured",
+  "research_storage_unavailable",
+  "provider_auth",
+  "provider_timeout",
+  "provider_unavailable",
+  "provider_format",
+  "tool_unavailable",
+]);
 const json = (body: unknown, status: number) =>
   privateAuthResponse(NextResponse.json(body, { status }));
 async function handle(
@@ -99,7 +108,9 @@ async function handle(
               ? 125_000
               : path === "ai/chat"
                 ? 60_000
-                : 15_000,
+                : path === "creator/research"
+                  ? 30_000
+                  : 15_000,
           ),
         ]),
       },
@@ -116,10 +127,9 @@ async function handle(
         /^[a-z0-9_]{1,100}$/.test(data.error)
           ? data.error
           : "request_failed";
-      return json(
-        { error: response.status >= 500 ? "backend_unavailable" : code },
-        response.status,
-      );
+      const safe = response.status < 500 ||
+        (path === "creator/research" && creatorServiceErrors.has(code));
+      return json({ error: safe ? code : "backend_unavailable" }, response.status);
     }
     return json(data, response.status);
   } catch {

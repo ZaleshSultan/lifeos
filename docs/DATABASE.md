@@ -271,3 +271,7 @@ Verification uses `bash scripts/test-universal-capture-migration.sh`, including 
 Old saved v1 proposals are not silently rewritten. A wholly unapproved workflow capture can be explicitly cancelled then retried for fresh extraction, without domain writes until the separate review. If any receipt succeeded, preserve it and its domain record; do not promise a reset/resegmentation through retry. Pre-workflow legacy history stays non-executable.
 
 Live capture deletion scrubs input/transcript/reference/proposals while minimal owner/ID/request-fingerprint and scrubbed version/status bookkeeping preserve dedupe. Original Telegram messages and separately approved domain rows are independent. Owner keep/7/30/90-day history choices differ from server-only audio-reference expiry (at most 24 h). Encrypted archives follow a separate 30-day policy with at least seven verified copies; pruning pauses while offsite copying fails, so archives can persist longer. Live deletion does not scrub existing archives; current offsite quota and independent key-custody/off-host recovery remain blockers.
+
+## Creator research accounting
+
+The bot uses service-role RPCs `reserve_creator_research` and `finish_creator_research` to manage public vidIQ research in `creator_research_attempts`. The owner-scoped table has RLS enabled and browser roles have no privileges on the table or the RPCs. The existing IDEAL HUMAN journal holds the author's saved storyboard and footage. See [Creator setup, retention and verification](CREATOR_INTEGRATIONS.md).

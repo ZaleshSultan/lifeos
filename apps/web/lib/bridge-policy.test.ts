@@ -1,6 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { bridgeMutationBodyError, bridgeQuery, bridgeResourceAllowed } from "./bridge-policy";
 describe("web resource boundary", () => {
+  it("only forwards explicit, topic-based creator research", () => {
+    const path = "creator/research";
+    expect(bridgeResourceAllowed(path, "POST")).toBe(true);
+    for (const method of ["GET", "PUT", "PATCH", "DELETE"])
+      expect(bridgeResourceAllowed(path, method)).toBe(false);
+    for (const resource of ["creator/publish", "creator/send", "creator/tools/call"])
+      expect(bridgeResourceAllowed(resource, "POST")).toBe(false);
+    expect(bridgeQuery(new URLSearchParams("date=2026-12-01"), path)).toBeNull();
+    const input = { kind: "ideas", query: "study routines" };
+    expect(bridgeMutationBodyError(path, input)).toBeNull();
+    for (const field of ["userId", "channelId", "tool", "apiKey"])
+      expect(bridgeMutationBodyError(path, { ...input, [field]: "extra" }))
+        .toBe("invalid_creator_research");
+  });
   it("allows existing scoped workflows and rejects credential/admin/arbitrary destinations", () => {
     expect(bridgeResourceAllowed("ideal-human/days", "PUT")).toBe(true);
     expect(bridgeResourceAllowed("ideal-human/reflection/clear", "POST")).toBe(

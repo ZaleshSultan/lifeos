@@ -5,7 +5,16 @@ import {
   draftSponsorshipQuestions,
   type CreatorCapabilities,
 } from "../../../../packages/core/src/creator.js";
-import type { IdealHumanDay } from "../../../../packages/core/src/ideal-human.js";
+import {
+  emptyIdealHumanDay,
+  IDEAL_HUMAN_CONFIG,
+  idealHumanDate,
+  idealHumanLocalDate,
+  type IdealHumanDay,
+} from "../../../../packages/core/src/ideal-human.js";
+import { CreatorResearch } from "../../../tma/src/components/creator/CreatorResearch";
+import { appendStoryboard } from "../../../tma/src/components/creator/storyboard";
+import { request } from "@/lib/browser-transport";
 import { SectionPanel } from "@/components/SectionPanel";
 import {
   Notice,
@@ -26,23 +35,79 @@ export function CreatorWorkspace({
     null,
   );
   const [error, setError] = useState<string | null>(null);
+  const [records, setRecords] = useState(days);
+  const [date, setDate] = useState(() => {
+    const today = idealHumanLocalDate(new Date());
+    return today < IDEAL_HUMAN_CONFIG.startDate
+      ? IDEAL_HUMAN_CONFIG.startDate
+      : today > IDEAL_HUMAN_CONFIG.endDate
+        ? IDEAL_HUMAN_CONFIG.endDate
+        : today;
+  });
+  async function saveShot(entry: string) {
+    const path = "/api/tma/ideal-human/days";
+    const latest = await request<IdealHumanDay[]>(path);
+    const day =
+      latest.find((record) => record.date === date) ?? emptyIdealHumanDay(date);
+    const storyboard = appendStoryboard(day.storyboard ?? "", entry);
+    if (storyboard === day.storyboard) {
+      setRecords(latest);
+      return `Этот замысел уже в раскадровке за ${date}.`;
+    }
+    const saved = await request<IdealHumanDay>(path, {
+      method: "PUT",
+      body: JSON.stringify({
+        day: { ...day, storyboard },
+        expectedRevision: day.revision,
+      }),
+    });
+    setRecords(
+      [...latest.filter((record) => record.date !== date), saved].sort((a, b) =>
+        a.date.localeCompare(b.date),
+      ),
+    );
+    return `Замысел сохранён в раскадровке IDEAL HUMAN за ${date}.`;
+  }
   return (
     <div className="space-y-5">
+      <SectionPanel title="Исследование vidIQ">
+        <CreatorResearch
+          initialStatus={capabilities?.vidiq ?? null}
+          footage={records?.find((day) => day.date === date)?.footage}
+          actionLabel="Сохранить в раскадровку"
+          onPlan={saveShot}
+          destination={
+            <label className="block text-sm text-zinc-300">
+              День съёмки
+              <select
+                className={inputClass}
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+              >
+                {Array.from({ length: IDEAL_HUMAN_CONFIG.length }, (_, i) => (
+                  <option key={i} value={idealHumanDate(i + 1)}>
+                    День {i + 1} · {idealHumanDate(i + 1)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          }
+        />
+      </SectionPanel>
       <Notice>
-        Канал YouTube и почтовый ящик для спонсорских предложений не подключены.
-        Данных аналитики и доступа к письмам здесь нет. Подключение требует
-        отдельного разрешения выбранного creator-аккаунта.
+        {capabilities
+          ? "Для просмотра удержания и времени просмотра в LifeOS требуется отдельная авторизация YouTube владельца канала. Ящик для спонсорских писем не подключён."
+          : "Доступ к приватной статистике YouTube и ящику для спонсорских писем пока не подтверждён."}
       </Notice>
-      {capabilities === null ? (
-        <Notice>
-          Состояние внешних интеграций пока не подтверждено. Подготовка планов
-          доступна без них.
-        </Notice>
-      ) : null}
       <SectionPanel title="Сохранённый материал и структура">
         <div className="space-y-3">
-          {days?.some((day) => day.storyboard || day.footage?.length) ? (
-            days
+          {records === null ? (
+            <p role="status" className="text-sm text-zinc-400">
+              Не удалось загрузить каталог IDEAL HUMAN. Открой дневник, чтобы
+              повторить загрузку.
+            </p>
+          ) : records.some((day) => day.storyboard || day.footage?.length) ? (
+            records
               .filter((day) => day.storyboard || day.footage?.length)
               .map((day) => (
                 <article key={day.date} className={rowClass}>
